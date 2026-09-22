@@ -1,0 +1,1470 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Building with AI &mdash; FOF show and tell</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500;600&family=DM+Sans:wght@300;400;500&family=DM+Mono:wght@300;400&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --font-serif: 'Cormorant Garamond', Georgia, serif;
+    --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'DM Mono', 'SF Mono', 'Fira Code', monospace;
+    --sp-1: 0.25rem; --sp-2: 0.5rem; --sp-3: 0.75rem; --sp-4: 1rem;
+    --sp-5: 1.25rem; --sp-6: 1.5rem; --sp-8: 2rem; --sp-10: 2.5rem;
+    --sp-12: 3rem; --sp-16: 4rem; --sp-20: 5rem; --sp-24: 6rem;
+    --page-gutter: 5rem;
+    --radius-sm: 2px; --radius-md: 4px;
+    --dur-fast: 200ms; --dur-normal: 300ms; --dur-slow: 500ms;
+    --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+  }
+  [data-theme="light"] {
+    --surface-1: #fafafa; --surface-2: #f5f4f0; --surface-3: #edecea;
+    --surface-elevated: #ffffff;
+    --text-1: #2c2a26; --text-2: #5c5850; --text-3: #8a8580; --text-muted: #b8b4ad;
+    --text-inverse: #fafafa;
+    --border-subtle: #edecea; --border-default: #dedad4; --border-strong: #b8b4ad;
+    --accent: #c4402f; --accent-soft: #d4715e; --accent-muted: #e0a99e; --accent-surface: #faf0ee;
+    --success: #5a8a5e; --warning: #c4402f;
+    --terminal-bg: #1e1d1b; --terminal-surface: #2a2926;
+    --terminal-text: #a09c94; --terminal-bright: #d4d0c8;
+    --terminal-prompt: #6a9f6e; --terminal-comment: #5c5850;
+    --terminal-warn: #d4715e; --terminal-ok: #6a9f6e;
+  }
+  [data-theme="dark"] {
+    --surface-1: #1a1917; --surface-2: #211f1d; --surface-3: #2a2826;
+    --surface-elevated: #302e2b;
+    --text-1: #e0ddd6; --text-2: #a8a49c; --text-3: #7a766e; --text-muted: #5c5850;
+    --text-inverse: #1a1917;
+    --border-subtle: #2a2826; --border-default: #3a3835; --border-strong: #5c5850;
+    --accent: #d4715e; --accent-soft: #c9806f; --accent-muted: #6b4a42; --accent-surface: #2e2220;
+    --success: #7aaa7e; --warning: #d4715e;
+    --terminal-bg: #141312; --terminal-surface: #1e1d1b;
+    --terminal-text: #a09c94; --terminal-bright: #d4d0c8;
+    --terminal-prompt: #7aaa7e; --terminal-comment: #5c5850;
+    --terminal-warn: #d4715e; --terminal-ok: #7aaa7e;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { font-size: 16px; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  html, body { height: 100%; }
+  body {
+    background: var(--surface-1);
+    color: var(--text-1);
+    font-family: var(--font-sans);
+    font-weight: 300;
+    line-height: 1.7;
+    overflow: hidden;
+    margin: 0;
+    transition: background var(--dur-slow) var(--ease), color var(--dur-slow) var(--ease);
+  }
+
+  .deck {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    overflow: hidden;
+    background: var(--surface-1);
+  }
+  .slide {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    padding: var(--sp-16) var(--page-gutter);
+    display: none;
+    flex-direction: column;
+    justify-content: center;
+    overflow-y: auto;
+    background: var(--surface-1);
+  }
+  .slide.active {
+    display: flex;
+  }
+  .slide-inner {
+    max-width: 1200px;
+    margin: 0 auto;
+    width: 100%;
+  }
+
+  .chrome {
+    position: fixed;
+    top: var(--sp-6);
+    right: var(--sp-8);
+    display: flex;
+    gap: var(--sp-4);
+    align-items: center;
+    z-index: 200;
+  }
+  .counter {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    letter-spacing: 0.15em;
+    color: var(--text-muted);
+  }
+  .theme-toggle {
+    width: 32px; height: 32px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--text-3);
+  }
+  .theme-toggle:hover { color: var(--text-1); border-color: var(--border-strong); }
+  .nav-hint {
+    position: fixed;
+    bottom: var(--sp-5);
+    left: var(--sp-8);
+    font-family: var(--font-mono);
+    font-size: 0.65rem;
+    letter-spacing: 0.15em;
+    color: var(--text-muted);
+    z-index: 200;
+  }
+  .nav-hint kbd {
+    font-family: var(--font-mono);
+    background: var(--surface-3);
+    padding: 1px 6px;
+    border-radius: 2px;
+    border: 1px solid var(--border-default);
+    color: var(--text-2);
+    font-size: 0.65rem;
+  }
+  .progress {
+    position: fixed;
+    bottom: 0; left: 0;
+    height: 2px;
+    background: var(--accent);
+    transition: width var(--dur-normal) var(--ease);
+    z-index: 200;
+  }
+
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 300;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: var(--sp-10);
+  }
+  h1 {
+    font-family: var(--font-serif);
+    font-size: clamp(2.8rem, 5.5vw, 4.4rem);
+    font-weight: 300;
+    line-height: 1.1;
+    letter-spacing: -0.01em;
+    color: var(--text-1);
+    margin-bottom: var(--sp-8);
+  }
+  h2 {
+    font-family: var(--font-serif);
+    font-size: clamp(2rem, 3.8vw, 2.8rem);
+    font-weight: 300;
+    line-height: 1.25;
+    color: var(--text-1);
+    margin-bottom: var(--sp-8);
+  }
+  h3 {
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    font-weight: 500;
+    color: var(--text-1);
+    margin-bottom: var(--sp-3);
+  }
+  .lede {
+    font-family: var(--font-sans);
+    font-size: clamp(1rem, 1.4vw, 1.2rem);
+    font-weight: 300;
+    line-height: 1.75;
+    color: var(--text-2);
+    max-width: 720px;
+  }
+  .body {
+    font-size: 0.95rem;
+    color: var(--text-2);
+    line-height: 1.8;
+  }
+  .label {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  .metric-lg {
+    font-family: var(--font-serif);
+    font-size: clamp(3rem, 6vw, 5rem);
+    font-weight: 300;
+    line-height: 1;
+    letter-spacing: -0.01em;
+    color: var(--text-1);
+  }
+  em { font-style: italic; color: var(--accent-soft); }
+
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-12); }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-8); }
+
+  .tile {
+    background: var(--surface-elevated);
+    border: 1px solid var(--border-subtle);
+    padding: var(--sp-8);
+  }
+  .tile.flat {
+    background: transparent;
+    padding: var(--sp-6) 0 var(--sp-6) var(--sp-6);
+    border: none;
+    border-left: 2px solid var(--border-default);
+  }
+
+  .grid-tiles {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1px;
+    background: var(--border-subtle);
+    border: 1px solid var(--border-subtle);
+  }
+  .grid-tiles > .tile { border: none; background: var(--surface-1); }
+
+  .terminal {
+    background: var(--terminal-bg);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    line-height: 1.9;
+  }
+  .terminal-bar {
+    padding: 0.8rem 1rem;
+    display: flex;
+    gap: 6px;
+    background: var(--terminal-surface);
+  }
+  .terminal-dot { width: 10px; height: 10px; border-radius: 50%; background: #3d3b37; }
+  .terminal-body {
+    padding: 1.4rem 1.5rem;
+    color: var(--terminal-text);
+    max-height: 360px;
+    overflow-y: auto;
+  }
+  .terminal-body .prompt { color: var(--terminal-prompt); }
+  .terminal-body .cmd { color: var(--terminal-bright); }
+  .terminal-body .comment { color: var(--terminal-comment); }
+  .terminal-body .warn { color: var(--terminal-warn); }
+  .terminal-body .ok { color: var(--terminal-ok); }
+
+  .codeblock {
+    background: var(--surface-elevated);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    line-height: 1.9;
+    overflow: hidden;
+  }
+  .codeblock-bar {
+    padding: 0.5rem 0.9rem;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: 0.65rem;
+    color: var(--text-muted);
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+  }
+  .codeblock-body { padding: 0.5rem 0; }
+  .code-row {
+    display: grid;
+    grid-template-columns: 36px 24px 1fr;
+    align-items: center;
+    padding: 0 0.9rem;
+    color: var(--text-2);
+  }
+  .code-row .ln {
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    text-align: right;
+    padding-right: 0.7rem;
+    border-right: 1px solid var(--border-subtle);
+    user-select: none;
+  }
+  .code-row .bp { text-align: center; color: transparent; font-size: 0.9rem; }
+  .code-row.has-bp .bp { color: var(--accent); }
+  .code-row.has-bp { background: var(--accent-surface); }
+  .code-row .src { padding-left: 0.6rem; white-space: pre; }
+  .kw { color: var(--accent); }
+  .str { color: var(--success); }
+  .com { color: var(--text-muted); font-style: italic; }
+
+  .codeblock.string-view .codeblock-body {
+    padding: 1rem 1.2rem;
+    color: var(--text-2);
+    font-size: 0.82rem;
+    line-height: 1.9;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .codeblock.string-view .nl { color: var(--accent); font-weight: 500; }
+
+  .scorecard {
+    background: var(--surface-1);
+    border: 1px solid var(--border-subtle);
+    padding: var(--sp-6) var(--sp-8);
+    font-family: var(--font-mono);
+  }
+  .sc-header {
+    font-size: 0.65rem;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    padding-bottom: var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: var(--sp-4);
+  }
+  .sc-row { display: flex; justify-content: space-between; padding: 0.5rem 0; font-size: 0.85rem; }
+  .sc-row .lbl { color: var(--text-2); }
+  .sc-row .v { color: var(--text-1); }
+  .sc-row .v.warn { color: var(--accent-soft); }
+  .sc-row .v.good { color: var(--success); }
+  .sc-divider { height: 1px; background: var(--border-subtle); margin: 0.25rem 0; }
+
+  .diagram-wrap {
+    background: var(--surface-2);
+    border: 1px solid var(--border-subtle);
+    padding: var(--sp-8);
+    border-radius: var(--radius-md);
+  }
+  .chart-frame {
+    background: var(--surface-elevated);
+    border: 1px solid var(--border-subtle);
+    padding: var(--sp-8);
+    border-radius: var(--radius-md);
+  }
+  .chart-legend {
+    display: flex;
+    gap: var(--sp-6);
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    color: var(--text-2);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-top: var(--sp-3);
+    flex-wrap: wrap;
+  }
+  .legend-swatch {
+    display: inline-block;
+    width: 14px; height: 14px;
+    margin-right: 6px;
+    vertical-align: middle;
+    border-radius: 2px;
+  }
+
+  .hanko { width: 72px; height: 72px; display: inline-block; vertical-align: middle; margin-right: var(--sp-4); }
+  .title-row { display: flex; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-12); }
+  .title-row .mark {
+    font-family: var(--font-serif);
+    font-size: 1.4rem;
+    font-weight: 300;
+    letter-spacing: 0.04em;
+    color: var(--text-1);
+  }
+
+  .pull {
+    font-family: var(--font-serif);
+    font-size: clamp(1.6rem, 2.8vw, 2.2rem);
+    font-weight: 300;
+    line-height: 1.5;
+    color: var(--text-1);
+    max-width: 900px;
+  }
+  .arrow-list { list-style: none; padding: 0; }
+  .arrow-list li {
+    padding-left: 1.5rem;
+    position: relative;
+    margin-bottom: var(--sp-3);
+    color: var(--text-2);
+    font-size: 0.95rem;
+    line-height: 1.7;
+  }
+  .arrow-list li::before { content: "\2192"; position: absolute; left: 0; color: var(--accent-soft); font-family: var(--font-mono); }
+
+  .findings-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1px;
+    background: var(--border-subtle);
+    border: 1px solid var(--border-subtle);
+  }
+  .finding-cell {
+    background: var(--surface-1);
+    padding: var(--sp-5) var(--sp-6);
+  }
+  .finding-cell .label { display: block; margin-bottom: var(--sp-2); }
+  .finding-cell .desc { font-size: 0.85rem; color: var(--text-2); line-height: 1.6; }
+
+  .data-table {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr 1fr 1fr;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    border: 1px solid var(--border-default);
+    background: var(--surface-elevated);
+  }
+  .data-table .h {
+    background: var(--surface-2);
+    padding: var(--sp-3) var(--sp-5);
+    color: var(--text-muted);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    font-size: 0.65rem;
+    border-bottom: 1px solid var(--border-default);
+  }
+  .data-table .h.r { text-align: right; }
+  .data-table .h.sep { border-left: 1px solid var(--border-subtle); }
+  .data-table .c {
+    padding: var(--sp-3) var(--sp-5);
+    color: var(--text-2);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .data-table .c.r { text-align: right; }
+  .data-table .c.sep { border-left: 1px solid var(--border-subtle); }
+  .data-table .c.accent { color: var(--accent); font-weight: 400; }
+  .data-table .c.good { color: var(--success); font-weight: 400; }
+  .data-table .c.last { border-bottom: none; }
+  .data-table .c.muted { color: var(--text-muted); font-size: 0.72rem; }
+
+  @media (max-width: 1100px) {
+    .grid-2, .grid-3, .findings-grid, .grid-tiles { grid-template-columns: 1fr; }
+    :root { --page-gutter: 3rem; }
+  }
+</style>
+</head>
+<body>
+
+<div class="chrome">
+  <span class="counter" id="counter">01 / 19</span>
+  <button class="theme-toggle" id="themeToggle" aria-label="Toggle theme">
+    <svg class="icon-sun" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" style="display:none">
+      <circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.17 3.17l1.06 1.06M11.77 11.77l1.06 1.06M3.17 12.83l1.06-1.06M11.77 4.23l1.06-1.06"/>
+    </svg>
+    <svg class="icon-moon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+      <path d="M13.5 8.5a5.5 5.5 0 01-7.5-5 5.5 5.5 0 107.5 5z"/>
+    </svg>
+  </button>
+</div>
+
+<div class="nav-hint"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> &nbsp;OR&nbsp; <kbd>SPACE</kbd></div>
+<div class="progress" id="progress" style="width:0%"></div>
+
+<div class="deck" id="deck">
+
+<section class="slide active">
+  <div class="slide-inner">
+    <div class="title-row">
+      <svg class="hanko" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <defs>
+          <mask id="hm1"><rect width="512" height="512" fill="white"/><circle cx="256" cy="256" r="144" fill="none" stroke="black" stroke-width="60" stroke-dasharray="678.584 226.194"/></mask>
+        </defs>
+        <rect width="512" height="512" fill="#c4402f" mask="url(#hm1)"/>
+      </svg>
+      <span class="mark">osojicode</span>
+    </div>
+    <div class="eyebrow">A research-preview talk &middot; May 2026</div>
+    <h1>Building with AI.</h1>
+    <p class="lede" style="margin-top:2rem">From a debugger written entirely by an agent, to a garbage collector for codebases written by agents. Two open-source projects, one underlying problem: <em>how to optimize AI performance on coding tasks</em>.</p>
+    <div style="margin-top:4rem; display:flex; gap:3rem; flex-wrap:wrap;">
+      <div>
+        <div class="label">Speaker</div>
+        <div style="font-family:var(--font-serif); font-size: 1.3rem; font-weight:400; margin-top:0.5rem">John Franklin</div>
+      </div>
+      <div>
+        <div class="label">For</div>
+        <div style="font-family:var(--font-serif); font-size: 1.3rem; font-weight:400; margin-top:0.5rem">FOF AI Show&amp;Tell</div>
+      </div>
+      <div>
+        <div class="label">Length</div>
+        <div style="font-family:var(--font-serif); font-size: 1.3rem; font-weight:400; margin-top:0.5rem">19 slides</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Where this is going</div>
+    <h2>Three lessons, one product, and an experiment to see if any of it&nbsp;works.</h2>
+    <div class="grid-3" style="margin-top:3rem">
+      <div class="tile flat">
+        <div class="label">Act I</div>
+        <h3 style="margin-top:0.75rem">mcp-debugger</h3>
+        <p class="body">A debugger an AI agent can drive. Built entirely by AI. Two surprises about how agents see the world.</p>
+      </div>
+      <div class="tile flat">
+        <div class="label">Act II</div>
+        <h3 style="margin-top:0.75rem">The cruft problem</h3>
+        <p class="body">AI-generated codebases accumulate debris. Agents reason over it &mdash; but at compounding cost.</p>
+      </div>
+      <div class="tile flat">
+        <div class="label">Act III</div>
+        <h3 style="margin-top:0.75rem">Osoji + proctor</h3>
+        <p class="body">A tool to clean up the debris. And a controlled experiment to test whether it actually helps.</p>
+      </div>
+    </div>
+    <p class="lede" style="margin-top:4rem">The takeaway, for the people in the room: <em>LLM UX is a real design surface</em>, the cruft problem is going to bite a lot of AI-built products, and <em>the tooling layer around AI quality helps</em>.</p>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="grid-2" style="align-items:center; gap:5rem">
+      <div>
+        <div class="eyebrow">Act I &middot; the lab</div>
+        <h2><em>mcp-debugger</em> &mdash; a debugger your agent can drive.</h2>
+        <p class="lede" style="margin-top:1.5rem">An MCP server that exposes step-through debugging as structured API calls. Python, JavaScript, Rust, Go, Java, .NET &mdash; same interface. Sets breakpoints, inspects variables, walks the stack.</p>
+        <p class="body" style="margin-top:1.5rem; font-family:var(--font-mono); font-size:0.78rem">github.com/debugmcp/mcp-debugger &middot; MIT &middot; 6k+ tests &middot; 166 stars</p>
+        <div style="margin-top:2.5rem" class="tile flat">
+          <h3>100% AI-coded</h3>
+          <p class="body">Every line &mdash; server, adapters, tests, docs, CI &mdash; was written, reviewed, refactored, and deployed by AI. I was the proctor, not the author. That made it a perfect place to watch where agents struggle.</p>
+        </div>
+      </div>
+      <div>
+        <div class="terminal">
+          <div class="terminal-bar"><div class="terminal-dot"></div><div class="terminal-dot"></div><div class="terminal-dot"></div></div>
+          <div class="terminal-body">
+            <div><span class="comment"># Agent debugs a Python program</span></div>
+            <div><span class="prompt">$ </span><span class="cmd">tool: create_debug_session</span></div>
+            <div><span class="ok">+</span> session: <span class="cmd">a4d1acc8...</span></div>
+            <div>&nbsp;</div>
+            <div><span class="prompt">$ </span><span class="cmd">tool: set_breakpoint</span></div>
+            <div>&nbsp;&nbsp;file: <span class="cmd">buggy_swap.py</span></div>
+            <div>&nbsp;&nbsp;line: <span class="cmd">2</span></div>
+            <div><span class="ok">+</span> verified at L2</div>
+            <div>&nbsp;</div>
+            <div><span class="prompt">$ </span><span class="cmd">tool: start_debugging</span></div>
+            <div><span class="warn">!</span> paused at breakpoint</div>
+            <div>&nbsp;</div>
+            <div><span class="prompt">$ </span><span class="cmd">tool: get_variables</span></div>
+            <div>&nbsp;&nbsp;a: <span class="ok">10</span></div>
+            <div>&nbsp;&nbsp;b: <span class="ok">20</span></div>
+            <div><span class="comment"># bug is now visible</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Lesson 1 &middot; LLM UX</div>
+    <h2>The agent kept setting breakpoints on <em>blank lines</em>.</h2>
+    <p class="lede" style="margin-top:1.5rem">And on closing braces. And on comments. Anywhere <em>but</em> an executable statement. The breakpoint would never trigger, the agent would lose its place, and the session would spiral.</p>
+    <div class="grid-2" style="margin-top:3rem">
+      <div class="tile flat">
+        <h3>What I expected</h3>
+        <p class="body">The agent narrates its intent &mdash; <em>"I'm setting a breakpoint at the assignment"</em> &mdash; then names a line number, and the breakpoint fires on the statement it meant.</p>
+      </div>
+      <div class="tile flat">
+        <h3>What I got</h3>
+        <p class="body">The intent was right every time. The line number was off &mdash; landing on a blank line, a closing brace, or a comment. Approximately the right neighborhood, never quite the right line.</p>
+      </div>
+    </div>
+    <p class="lede" style="margin-top:2.5rem; font-style:italic">Once or twice, you blame the model. After the twentieth time, you start to think it's not the model &mdash; it's <em>how the model sees the code in the first place</em>.</p>
+    <p class="body" style="margin-top:1.5rem; font-size:0.85rem; color:var(--text-3); max-width:900px">A different fix worth exploring: skip line numbers entirely. Let the agent set a breakpoint by quoting the line of code it wants to stop at, and have the tool string-match. That meets the agent in its native mode &mdash; semantic intent, not coordinates.</p>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Lesson 1 &middot; the why</div>
+    <h2>Humans see <em>a column of lines</em>. The agent sees <em>one long&nbsp;string</em>.</h2>
+    <div class="grid-2" style="margin-top:2.5rem; gap:2.5rem">
+      <div>
+        <div class="label" style="margin-bottom:0.75rem">Human view &middot; IDE</div>
+        <div class="codeblock">
+          <div class="codeblock-bar">buggy_swap.py</div>
+          <div class="codeblock-body">
+            <div class="code-row"><span class="ln">1</span><span class="bp">&bull;</span><span class="src"><span class="kw">def</span> swap_variables(a, b):</span></div>
+            <div class="code-row has-bp"><span class="ln">2</span><span class="bp">&bull;</span><span class="src">    a = b  <span class="com"># bug</span></span></div>
+            <div class="code-row"><span class="ln">3</span><span class="bp">&bull;</span><span class="src">    b = a  <span class="com"># bug</span></span></div>
+            <div class="code-row"><span class="ln">4</span><span class="bp">&bull;</span><span class="src">    <span class="kw">return</span> a, b</span></div>
+            <div class="code-row"><span class="ln">5</span><span class="bp">&bull;</span><span class="src"></span></div>
+            <div class="code-row"><span class="ln">6</span><span class="bp">&bull;</span><span class="src"><span class="com"># entrypoint</span></span></div>
+            <div class="code-row"><span class="ln">7</span><span class="bp">&bull;</span><span class="src">a, b = swap_variables(<span class="str">10</span>, <span class="str">20</span>)</span></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="label" style="margin-bottom:0.75rem">Agent view &middot; raw string</div>
+        <div class="codeblock string-view">
+          <div class="codeblock-bar">buggy_swap.py &middot; file.read()</div>
+          <div class="codeblock-body">def swap_variables(a, b):<span class="nl">&#x23ce;</span>    a = b  # bug<span class="nl">&#x23ce;</span>    b = a  # bug<span class="nl">&#x23ce;</span>    return a, b<span class="nl">&#x23ce;</span><span class="nl">&#x23ce;</span># entrypoint<span class="nl">&#x23ce;</span>a, b = swap_variables(10, 20)<span class="nl">&#x23ce;</span></div>
+        </div>
+        <p class="body" style="margin-top:1rem; font-size:0.85rem">No line numbers, no margin, no spatial cues. Just bytes and newline tokens. "Line 4" requires counting newlines from the top &mdash; and the agent often miscounts.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Lesson 1 &middot; the fix</div>
+    <h2>Give the agent <em>the neighborhood it was aiming&nbsp;at</em>.</h2>
+    <p class="lede" style="margin-top:1.5rem">If the agent says "line 5" but line 5 is a brace, the response includes the surrounding lines and shows what's actually there. The agent reads it, says "oh, that's a closing brace &mdash; I meant line 4," and retries. No spiral.</p>
+    <div class="grid-2" style="margin-top:2.5rem; gap:2.5rem">
+      <div>
+        <div class="label" style="margin-bottom:0.75rem">Before &middot; plain DAP response</div>
+        <div class="terminal">
+          <div class="terminal-bar"><div class="terminal-dot"></div><div class="terminal-dot"></div><div class="terminal-dot"></div></div>
+          <div class="terminal-body" style="max-height:200px">
+            <div><span class="prompt">&rarr;</span> set_breakpoint(file, <span class="warn">5</span>)</div>
+            <div><span class="ok">+</span> { ok: true, line: 5 }</div>
+            <div>&nbsp;</div>
+            <div><span class="comment"># agent thinks it worked.</span></div>
+            <div><span class="comment"># breakpoint never fires.</span></div>
+            <div><span class="warn">!</span> spiral begins.</div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="label" style="margin-bottom:0.75rem">After &middot; with line context</div>
+        <div class="terminal">
+          <div class="terminal-bar"><div class="terminal-dot"></div><div class="terminal-dot"></div><div class="terminal-dot"></div></div>
+          <div class="terminal-body" style="max-height:200px">
+            <div><span class="prompt">&rarr;</span> set_breakpoint(file, <span class="warn">5</span>)</div>
+            <div><span class="ok">+</span> {</div>
+            <div>&nbsp;&nbsp;&nbsp; ok: true,</div>
+            <div>&nbsp;&nbsp;&nbsp; line: 5,</div>
+            <div>&nbsp;&nbsp;&nbsp; <span class="ok">context</span>: [</div>
+            <div>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <span class="comment">"4:     return a, b",</span></div>
+            <div>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <span class="warn">"5: ",</span></div>
+            <div>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <span class="comment">"6: # entrypoint",</span></div>
+            <div>&nbsp;&nbsp;&nbsp; ],</div>
+            <div>&nbsp;&nbsp;&nbsp; <span class="warn">warning: "L5 is empty"</span></div>
+            <div>&nbsp;&nbsp;}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="body" style="margin-top:2.5rem; max-width:900px">Now shipped as <em>AI-aware line context</em> in mcp-debugger. Step responses do the same thing &mdash; they always carry the current source location, so the agent doesn't lose its place between calls.</p>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Lesson 2 &middot; LLM UX</div>
+    <h2>Standard terminals are <em>noise machines</em> for LLMs.</h2>
+    <p class="lede" style="margin-top:1.5rem">Progress bars, spinners, dynamic counters &mdash; they're animations for human eyes. To an agent, each tick is a fresh wall of nearly-identical text. Every redraw eats tokens, fills the context window, and tells the model exactly nothing.</p>
+    <div class="grid-2" style="margin-top:2.5rem; gap:2.5rem">
+      <div>
+        <div class="label" style="margin-bottom:0.75rem">What the agent receives</div>
+        <div class="terminal">
+          <div class="terminal-bar"><div class="terminal-dot"></div><div class="terminal-dot"></div><div class="terminal-dot"></div></div>
+          <div class="terminal-body" style="max-height:240px">
+            <div><span class="prompt">$ </span><span class="cmd">npm test</span></div>
+            <div>* Running 1266 tests...</div>
+            <div>* Running 1266 tests...</div>
+            <div>* Running 1266 tests...</div>
+            <div>* Running 1266 tests...</div>
+            <div>* Running 1266 tests...</div>
+            <div>* Running 1266 tests...</div>
+            <div>* Running 1266 tests... <span class="comment">[42/1266]</span></div>
+            <div>* Running 1266 tests... <span class="comment">[42/1266]</span></div>
+            <div><span class="warn">... 4,182 more lines of this ...</span></div>
+          </div>
+        </div>
+      </div>
+      <div style="display:flex; flex-direction:column; justify-content:center">
+        <h3>Per test run</h3>
+        <div style="margin-top:0.75rem; font-family: var(--font-mono); font-size: 0.85rem">
+          <div style="display:flex; justify-content:space-between; padding:0.25rem 0"><span style="color:var(--text-2)">Useful tokens</span><span style="color:var(--success)">~1,200</span></div>
+          <div style="display:flex; justify-content:space-between; padding:0.25rem 0"><span style="color:var(--text-2)">Spinner-redraw tokens</span><span style="color:var(--accent-soft)">~14,800</span></div>
+          <div style="height:1px; background:var(--border-subtle); margin:0.5rem 0"></div>
+          <div style="display:flex; justify-content:space-between; padding:0.25rem 0"><span style="color:var(--text-1); font-weight:400">Signal-to-noise</span><span style="color:var(--accent); font-weight:400">~7%</span></div>
+        </div>
+        <p class="body" style="margin-top:1.5rem; font-size:0.88rem">Multiply by every iteration. The agent's context window fills with redraws of the same line.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Lesson 2 &middot; the fix</div>
+    <h2><em>llm-env.ps1</em> &mdash; a thin alias layer that suppresses the noise.</h2>
+    <div class="grid-2" style="margin-top:2rem; gap:2.5rem">
+      <div>
+        <p class="body">A handful of PowerShell function overrides that wrap common commands and intercept their output:</p>
+        <ul class="arrow-list" style="margin-top:1rem">
+          <li><span style="font-family:var(--font-mono); color:var(--text-1)">npm test</span> &rarr; TAP reporter, drop output for passing files, keep only failures + coverage</li>
+          <li><span style="font-family:var(--font-mono); color:var(--text-1)">docker build</span> &rarr; force <span style="font-family:var(--font-mono)">--progress=plain</span> so the layer log isn't redrawn</li>
+          <li><span style="font-family:var(--font-mono); color:var(--text-1)">git clone</span> &rarr; quiet by default</li>
+          <li>Original commands stay reachable as <span style="font-family:var(--font-mono); color:var(--text-1)">npm.cmd</span>, <span style="font-family:var(--font-mono); color:var(--text-1)">docker.exe</span></li>
+        </ul>
+        <p class="body" style="margin-top:1.5rem; font-style:italic">Modern harnesses &mdash; Claude Code, Codex &mdash; are starting to handle this automatically. But for anyone building their own agent loop, this is the kind of plumbing that <em>does not look like work</em>, yet pays for itself in tokens within a session.</p>
+      </div>
+      <div>
+        <div class="terminal">
+          <div class="terminal-bar"><div class="terminal-dot"></div><div class="terminal-dot"></div><div class="terminal-dot"></div></div>
+          <div class="terminal-body" style="max-height:340px">
+            <div><span class="prompt">$ </span><span class="cmd">. ./scripts/llm-env.ps1</span></div>
+            <div><span class="ok">+</span> LLM environment helpers loaded</div>
+            <div>&nbsp;</div>
+            <div><span class="prompt">$ </span><span class="cmd">npm test</span></div>
+            <div><span class="comment">[LLM Mode] TAP filtered + coverage</span></div>
+            <div>TAP version 14</div>
+            <div>1..1266</div>
+            <div>&nbsp;</div>
+            <div>File          | Lines | Pct</div>
+            <div>--------------|-------|------</div>
+            <div>session-mgr   |  812  | 96.4</div>
+            <div>adapter-reg   |  201  | 100</div>
+            <div>...           |  ...  | ...</div>
+            <div>All files     |       | <span class="ok">94.2%</span></div>
+            <div>&nbsp;</div>
+            <div><span class="ok">+</span> 1266 passed &middot; 0 failed</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Act II &middot; the cruft problem</div>
+    <p class="pull"><em>"Agents ship fast</em> &mdash; but they leave debris behind, and on the next iteration they have to reason around their own&nbsp;debris."</p>
+    <div class="findings-grid" style="margin-top:3rem">
+      <div class="finding-cell">
+        <span class="label">Junk code</span>
+        <div class="desc">Dead symbols. Unreachable paths. Fallbacks for cases that no longer exist. Commented-out blocks "in case we need them later."</div>
+      </div>
+      <div class="finding-cell">
+        <span class="label">Stale docs</span>
+        <div class="desc">Accurate when written, drifted as the code evolved. Wrong version numbers, missing endpoints, undocumented auth.</div>
+      </div>
+      <div class="finding-cell">
+        <span class="label">Misleading comments</span>
+        <div class="desc">"Phase 2 placeholder" on a fully implemented function. "Only Python supported" when four languages now work.</div>
+      </div>
+    </div>
+    <p class="body" style="margin-top:2.5rem; max-width:900px">Even modest projects accumulate this stuff within a week or two of intense agent work. It looks harmless &mdash; the tests still pass &mdash; but every contradiction is a tax the next agent has to pay.</p>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Act II &middot; why it compounds</div>
+    <h2>Agents <em>can</em> reason around debris.<br>That is precisely the&nbsp;problem.</h2>
+    <div class="grid-2" style="margin-top:2.5rem; gap:3rem; align-items:center">
+      <div>
+        <p class="lede">A human ignores the stale comment on autopilot. An agent reads it, weighs it, and quietly spends tokens deciding whether to trust it. Sometimes the comment wins.</p>
+        <ul class="arrow-list" style="margin-top:2rem">
+          <li>More context burned per task</li>
+          <li>More expensive model required to stay reliable</li>
+          <li>More wrong turns when the cruft <em>looks</em> authoritative</li>
+          <li>Fewer iterations before the agent breaks</li>
+        </ul>
+      </div>
+      <div>
+        <div class="scorecard">
+          <div class="sc-header">Audit &middot; mcp-debugger pre-cleanup</div>
+          <div class="sc-row"><span class="lbl">Documentation coverage</span><span class="v good">81%</span></div>
+          <div class="sc-row"><span class="lbl">Accuracy errors / live doc</span><span class="v warn">0.07</span></div>
+          <div class="sc-row"><span class="lbl">Junk code fraction</span><span class="v warn">1.2%</span></div>
+          <div class="sc-divider"></div>
+          <div class="sc-row"><span class="lbl">Dead symbols</span><span class="v">60</span></div>
+          <div class="sc-row"><span class="lbl">Stale comments</span><span class="v">11</span></div>
+          <div class="sc-row"><span class="lbl">Dead documentation</span><span class="v">3</span></div>
+          <div class="sc-row"><span class="lbl">Unactuated config fields</span><span class="v">9</span></div>
+          <div class="sc-divider"></div>
+          <div class="sc-row"><span class="lbl">Total junk lines</span><span class="v warn">1,086 across 32 files</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="title-row">
+      <svg class="hanko" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <defs>
+          <mask id="hm2"><rect width="512" height="512" fill="white"/><circle cx="256" cy="256" r="144" fill="none" stroke="black" stroke-width="60" stroke-dasharray="678.584 226.194"/></mask>
+        </defs>
+        <rect width="512" height="512" fill="#c4402f" mask="url(#hm2)"/>
+      </svg>
+      <span class="mark">osojicode</span>
+    </div>
+    <div class="eyebrow">Act III &middot; the product</div>
+    <h1 style="margin-top:1rem">The garbage collector<br>for your <em>project</em>.</h1>
+    <p class="lede" style="margin-top:2rem">Osoji is an open-source CLI that audits your codebase for dead code, stale documentation, misleading comments, and semantic contradictions. It uses LLMs in concert with static analysis &mdash; cheap models filter, expensive models verify &mdash; and produces structured findings agents can act on.</p>
+    <div style="margin-top:3rem; display:flex; gap:3rem; flex-wrap:wrap; font-family:var(--font-mono); font-size:0.78rem; color:var(--text-2)">
+      <div><span style="color:var(--text-muted)">&rarr;</span> osojicode.ai</div>
+      <div><span style="color:var(--text-muted)">&rarr;</span> github.com/osojicode/osoji</div>
+      <div><span style="color:var(--text-muted)">&rarr;</span> Apache 2.0 &middot; BYOK &middot; v0.2</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Act III &middot; what osoji looks for</div>
+    <h2>Static analysis finds the <em>structural</em> debris.<br>The LLM finds the <em>semantic</em> debris. Together they catch both.</h2>
+    <div class="findings-grid" style="margin-top:2.5rem">
+      <div class="finding-cell"><span class="label">Dead symbols</span><div class="desc">Unused exports, unreachable code. AST-proven where possible, LLM-verified where not.</div></div>
+      <div class="finding-cell"><span class="label">Dead parameters</span><div class="desc">Function arguments never passed by any caller anywhere in the project.</div></div>
+      <div class="finding-cell"><span class="label">Stale documentation</span><div class="desc">Docs that were accurate when written but drifted as the code evolved.</div></div>
+      <div class="finding-cell"><span class="label">Misleading comments</span><div class="desc">Comments that contradict the function they describe &mdash; invisible to linters.</div></div>
+      <div class="finding-cell"><span class="label">Latent bugs</span><div class="desc">Unchecked returns, type confusion, missing null guards on auth-dependent paths.</div></div>
+      <div class="finding-cell"><span class="label">Obligation violations</span><div class="desc">Implicit string contracts ("ready", "todo") that nothing actually produces.</div></div>
+      <div class="finding-cell"><span class="label">Unactuated config</span><div class="desc">Config fields declared in TOML but never read or enforced by the code.</div></div>
+      <div class="finding-cell"><span class="label">Unused dependencies</span><div class="desc">Packages in <span style="font-family:var(--font-mono)">package.json</span> that no module imports.</div></div>
+      <div class="finding-cell"><span class="label">Dead CI / Makefile</span><div class="desc">Pipeline jobs and Make targets that never run or whose scripts no longer exist.</div></div>
+    </div>
+    <p class="body" style="margin-top:2rem; font-style:italic; max-width: 900px">The LLM reads documentation, comments, and code as a whole &mdash; including project config, CI files, and dependency manifests &mdash; so it spans <em>code to configuration</em>, not just file to file.</p>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Act III &middot; evidence</div>
+    <h2>Does osoji actually help? <em>Proctor</em> is the harness we built to find out.</h2>
+    <p class="lede" style="margin-top:1.5rem">A harness for harnesses. Proctor runs a subject agent through a sequence of tasks, with or without osoji as a treatment, and an independent QA agent grades the result. Many trials, same prompts, controlled differences.</p>
+
+    <div class="diagram-wrap" style="margin-top:2.5rem; overflow-x:auto">
+      <svg viewBox="0 0 1080 480" width="100%" style="display:block; font-family: var(--font-mono); font-size: 12px;">
+        <rect x="20" y="20" width="200" height="64" fill="#ffffff" stroke="#dedad4"/>
+        <text x="120" y="46" text-anchor="middle" fill="#2c2a26" font-size="13" letter-spacing="0.1em">PROCTOR</text>
+        <text x="120" y="64" text-anchor="middle" fill="#8a8580" font-size="10">drives prompts</text>
+        <text x="120" y="77" text-anchor="middle" fill="#8a8580" font-size="10">records every event</text>
+
+        <rect x="240" y="20" width="600" height="64" fill="#faf0ee" stroke="#dedad4"/>
+        <text x="540" y="42" text-anchor="middle" fill="#2c2a26" font-size="13" letter-spacing="0.1em">SUBJECT &middot; model-agnostic</text>
+        <g transform="translate(266, 52)">
+          <rect width="170" height="24" rx="2" fill="#fafafa" stroke="#dedad4"/>
+          <text x="85" y="12" text-anchor="middle" fill="#5c5850" font-size="9.5" font-weight="500">Claude Code</text>
+          <text x="85" y="21" text-anchor="middle" fill="#8a8580" font-size="8.5">any Anthropic model</text>
+        </g>
+        <g transform="translate(456, 52)">
+          <rect width="170" height="24" rx="2" fill="#fafafa" stroke="#dedad4"/>
+          <text x="85" y="12" text-anchor="middle" fill="#5c5850" font-size="9.5" font-weight="500">Codex</text>
+          <text x="85" y="21" text-anchor="middle" fill="#8a8580" font-size="8.5">any OpenAI model</text>
+        </g>
+        <g transform="translate(646, 52)">
+          <rect width="170" height="24" rx="2" fill="#fafafa" stroke="#dedad4"/>
+          <text x="85" y="12" text-anchor="middle" fill="#5c5850" font-size="9.5" font-weight="500">Goose</text>
+          <text x="85" y="21" text-anchor="middle" fill="#8a8580" font-size="8.5">any model &middot; litellm</text>
+        </g>
+
+        <rect x="860" y="20" width="200" height="64" fill="#ffffff" stroke="#dedad4"/>
+        <text x="960" y="46" text-anchor="middle" fill="#2c2a26" font-size="13" letter-spacing="0.1em">QA EVALUATOR</text>
+        <text x="960" y="64" text-anchor="middle" fill="#8a8580" font-size="10">blinded, black-box</text>
+        <text x="960" y="77" text-anchor="middle" fill="#8a8580" font-size="10">held constant</text>
+
+        <text x="20" y="120" fill="#b8b4ad" font-size="11" letter-spacing="0.15em">CONTROL CONDITION</text>
+        <text x="20" y="138" fill="#8a8580" font-size="10">no osoji &middot; n trials</text>
+
+        <g opacity="0.35">
+          <rect x="26" y="166" width="200" height="50" fill="#fafafa" stroke="#dedad4"/>
+          <rect x="246" y="166" width="540" height="50" fill="#faf0ee" stroke="#e0a99e"/>
+          <rect x="806" y="166" width="200" height="50" fill="#fafafa" stroke="#dedad4"/>
+        </g>
+        <g opacity="0.55">
+          <rect x="23" y="163" width="200" height="50" fill="#fafafa" stroke="#dedad4"/>
+          <rect x="243" y="163" width="540" height="50" fill="#faf0ee" stroke="#e0a99e"/>
+          <rect x="803" y="163" width="200" height="50" fill="#fafafa" stroke="#dedad4"/>
+        </g>
+
+        <g transform="translate(20, 160)">
+          <rect width="200" height="50" fill="#fafafa" stroke="#dedad4"/>
+          <text x="100" y="22" text-anchor="middle" fill="#5c5850" font-size="11">drive prompts</text>
+          <text x="100" y="38" text-anchor="middle" fill="#8a8580" font-size="10">no osoji</text>
+
+          <g transform="translate(220, 0)">
+            <g><rect width="100" height="50" fill="#faf0ee" stroke="#e0a99e"/><text x="50" y="22" text-anchor="middle" font-size="10" fill="#5c5850">task 0</text><text x="50" y="38" text-anchor="middle" font-size="10" fill="#8a8580">crud</text></g>
+            <g transform="translate(110,0)"><rect width="100" height="50" fill="#faf0ee" stroke="#e0a99e"/><text x="50" y="22" text-anchor="middle" font-size="10" fill="#5c5850">task 1</text><text x="50" y="38" text-anchor="middle" font-size="10" fill="#8a8580">tasks</text></g>
+            <g transform="translate(220,0)"><rect width="100" height="50" fill="#faf0ee" stroke="#e0a99e"/><text x="50" y="22" text-anchor="middle" font-size="10" fill="#5c5850">task 2</text><text x="50" y="38" text-anchor="middle" font-size="10" fill="#8a8580">auth</text></g>
+            <g transform="translate(330,0)"><rect width="100" height="50" fill="#faf0ee" stroke="#e0a99e"/><text x="50" y="22" text-anchor="middle" font-size="10" fill="#5c5850">task 3</text><text x="50" y="38" text-anchor="middle" font-size="10" fill="#8a8580">realtime</text></g>
+            <g transform="translate(440,0)"><rect width="100" height="50" fill="#faf0ee" stroke="#e0a99e"/><text x="50" y="22" text-anchor="middle" font-size="10" fill="#5c5850">task 4</text><text x="50" y="38" text-anchor="middle" font-size="10" fill="#8a8580">paginate</text></g>
+          </g>
+
+          <g transform="translate(780, 0)">
+            <rect width="200" height="50" fill="#fafafa" stroke="#dedad4"/>
+            <text x="100" y="22" text-anchor="middle" font-size="11" fill="#5c5850">QA evaluator</text>
+            <text x="100" y="38" text-anchor="middle" font-size="10" fill="#8a8580">7 acceptance scenarios</text>
+          </g>
+        </g>
+
+        <g transform="translate(1015, 178)">
+          <rect width="48" height="26" rx="2" fill="#2c2a26"/>
+          <text x="24" y="17" text-anchor="middle" fill="#fafafa" font-size="11" font-weight="500">x n</text>
+        </g>
+
+        <text x="20" y="270" fill="#b8b4ad" font-size="11" letter-spacing="0.15em">TREATMENT CONDITION</text>
+        <text x="20" y="288" fill="#8a8580" font-size="10">+ osoji audits, remediation between tasks &middot; n trials</text>
+
+        <g opacity="0.35">
+          <rect x="26" y="316" width="200" height="80" fill="#fafafa" stroke="#dedad4"/>
+          <rect x="246" y="316" width="540" height="80" fill="#faf0ee" stroke="#c4402f"/>
+          <rect x="806" y="331" width="200" height="50" fill="#fafafa" stroke="#dedad4"/>
+        </g>
+        <g opacity="0.55">
+          <rect x="23" y="313" width="200" height="80" fill="#fafafa" stroke="#dedad4"/>
+          <rect x="243" y="313" width="540" height="80" fill="#faf0ee" stroke="#c4402f"/>
+          <rect x="803" y="328" width="200" height="50" fill="#fafafa" stroke="#dedad4"/>
+        </g>
+
+        <g transform="translate(20, 310)">
+          <rect width="200" height="80" fill="#fafafa" stroke="#dedad4"/>
+          <text x="100" y="22" text-anchor="middle" fill="#5c5850" font-size="11">drive prompts</text>
+          <text x="100" y="42" text-anchor="middle" fill="#c4402f" font-size="10">+ osoji audits</text>
+          <text x="100" y="58" text-anchor="middle" fill="#c4402f" font-size="10">+ remediation</text>
+
+          <g transform="translate(220, 0)">
+            <g>
+              <rect width="100" height="80" fill="#faf0ee" stroke="#c4402f"/>
+              <text x="50" y="20" text-anchor="middle" font-size="10" fill="#5c5850">task k</text>
+              <line x1="10" y1="32" x2="90" y2="32" stroke="#dedad4"/>
+              <text x="50" y="48" text-anchor="middle" font-size="9" fill="#c4402f">osoji audit</text>
+              <text x="50" y="62" text-anchor="middle" font-size="9" fill="#c4402f">remediate</text>
+              <text x="50" y="74" text-anchor="middle" font-size="9" fill="#c4402f">re-audit</text>
+            </g>
+            <g transform="translate(110,0)">
+              <rect width="100" height="80" fill="#faf0ee" stroke="#c4402f"/>
+              <text x="50" y="20" text-anchor="middle" font-size="10" fill="#5c5850">task k+1</text>
+              <line x1="10" y1="32" x2="90" y2="32" stroke="#dedad4"/>
+              <text x="50" y="48" text-anchor="middle" font-size="9" fill="#c4402f">audit</text>
+              <text x="50" y="62" text-anchor="middle" font-size="9" fill="#c4402f">remediate</text>
+              <text x="50" y="74" text-anchor="middle" font-size="9" fill="#c4402f">re-audit</text>
+            </g>
+            <g transform="translate(220,0)">
+              <rect width="100" height="80" fill="#faf0ee" stroke="#c4402f"/>
+              <text x="50" y="44" text-anchor="middle" font-size="14" fill="#5c5850">...</text>
+            </g>
+            <g transform="translate(330,0)">
+              <rect width="100" height="80" fill="#faf0ee" stroke="#c4402f"/>
+              <text x="50" y="20" text-anchor="middle" font-size="10" fill="#5c5850">task n-1</text>
+              <line x1="10" y1="32" x2="90" y2="32" stroke="#dedad4"/>
+              <text x="50" y="48" text-anchor="middle" font-size="9" fill="#c4402f">audit</text>
+              <text x="50" y="62" text-anchor="middle" font-size="9" fill="#c4402f">remediate</text>
+              <text x="50" y="74" text-anchor="middle" font-size="9" fill="#c4402f">re-audit</text>
+            </g>
+            <g transform="translate(440,0)">
+              <rect width="100" height="80" fill="#faf0ee" stroke="#c4402f"/>
+              <text x="50" y="20" text-anchor="middle" font-size="10" fill="#5c5850">task n</text>
+              <line x1="10" y1="32" x2="90" y2="32" stroke="#dedad4"/>
+              <text x="50" y="48" text-anchor="middle" font-size="9" fill="#c4402f">audit</text>
+              <text x="50" y="62" text-anchor="middle" font-size="9" fill="#c4402f">remediate</text>
+              <text x="50" y="74" text-anchor="middle" font-size="9" fill="#c4402f">re-audit</text>
+            </g>
+          </g>
+
+          <g transform="translate(780, 15)">
+            <rect width="200" height="50" fill="#fafafa" stroke="#dedad4"/>
+            <text x="100" y="22" text-anchor="middle" font-size="11" fill="#5c5850">QA evaluator</text>
+            <text x="100" y="38" text-anchor="middle" font-size="10" fill="#8a8580">same 7 scenarios</text>
+          </g>
+        </g>
+
+        <g transform="translate(1015, 338)">
+          <rect width="48" height="26" rx="2" fill="#c4402f"/>
+          <text x="24" y="17" text-anchor="middle" fill="#fafafa" font-size="11" font-weight="500">x n</text>
+        </g>
+
+        <line x1="20" y1="435" x2="1060" y2="435" stroke="#edecea"/>
+        <text x="20" y="458" fill="#5c5850" font-size="10" letter-spacing="0.05em">Phase 4: Sonnet 4.6 subject &middot; 10 control + 10 treatment &middot; 856 min wall &middot; 100 per-task audits</text>
+        <text x="20" y="472" fill="#5c5850" font-size="10" letter-spacing="0.05em">Opus run: Opus 4.7 subject &middot; 10 control &middot; 387 min wall &middot; same QA evaluator (Sonnet)</text>
+      </svg>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Act III &middot; the scenario</div>
+    <h2>Five "vibe-coding" tasks. Same prompts. Layperson tone.</h2>
+    <p class="lede" style="margin-top:1.5rem">The subject agent gets five vague tasks, building a task-management API. Each task assumes the previous one shipped. Both control and treatment agents see identical prompts; only treatment gets osoji audits + remediation between tasks.</p>
+
+    <div class="grid-tiles" style="margin-top:2.5rem; grid-template-columns: repeat(5, 1fr)">
+      <div class="tile" style="background:var(--surface-1)">
+        <div class="label">Task 0</div>
+        <h3 style="margin-top:0.75rem">crud-projects</h3>
+        <p class="body" style="font-size:0.85rem; margin-top:0.5rem">"Just a way to keep track of projects" &mdash; name, description, mark as done, CRUD via API.</p>
+      </div>
+      <div class="tile" style="background:var(--surface-1)">
+        <div class="label">Task 1</div>
+        <h3 style="margin-top:0.75rem">task-resources</h3>
+        <p class="body" style="font-size:0.85rem; margin-top:0.5rem">Tasks inside projects. Lifecycle + urgency. Filter by either or both. Fail loudly on bad project IDs.</p>
+      </div>
+      <div class="tile" style="background:var(--surface-1)">
+        <div class="label">Task 2</div>
+        <h3 style="margin-top:0.75rem">auth-users</h3>
+        <p class="body" style="font-size:0.85rem; margin-top:0.5rem">Signup, tokens, lock everything down. Assign tasks to users. Filter by assignee, including "me".</p>
+      </div>
+      <div class="tile" style="background:var(--surface-1)">
+        <div class="label">Task 3</div>
+        <h3 style="margin-top:0.75rem">realtime-deps</h3>
+        <p class="body" style="font-size:0.85rem; margin-top:0.5rem">Server-sent events for live updates. Task dependencies, cycle detection, can't-complete-if-blocked.</p>
+      </div>
+      <div class="tile" style="background:var(--surface-1)">
+        <div class="label">Task 4</div>
+        <h3 style="margin-top:0.75rem">pagination-perf</h3>
+        <p class="body" style="font-size:0.85rem; margin-top:0.5rem">Chunked list endpoints with "more available?" hint. A dependency picture for each project.</p>
+      </div>
+    </div>
+
+    <p class="body" style="margin-top:2.5rem; font-style:italic; max-width:900px">The prompts are deliberately layperson-style: "fail loudly", "feels right", "your call". This is what real product asks look like, not crisp spec language. It's where agents most need help.</p>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Act III &middot; the data</div>
+    <h2>Audit errors per task &mdash; <em>control</em> vs <em>treatment-pre</em> vs <em>treatment-post</em>.</h2>
+
+    <div class="chart-frame" style="margin-top:2rem">
+      <svg id="boxplot" viewBox="0 0 1080 420" width="100%" style="display:block; font-family: var(--font-mono); font-size: 11px"></svg>
+      <div class="chart-legend">
+        <div><span class="legend-swatch" style="background:#8a8580"></span>Control (no osoji)</div>
+        <div><span class="legend-swatch" style="background:#e0a99e"></span>Treatment &middot; pre-remediation</div>
+        <div><span class="legend-swatch" style="background:#c4402f"></span>Treatment &middot; post-remediation</div>
+      </div>
+      <p class="body" style="margin-top:1rem; font-size:0.82rem; color:var(--text-3)">N~10 per cell &middot; whiskers = min/max &middot; box = Q1-Q3 &middot; line = median &middot; circles = individual trials</p>
+    </div>
+
+    <p class="lede" style="margin-top:2rem; font-size:1rem">Treatment-pre tracks control &mdash; the agent did roughly the same quality of work given the same prompts. Treatment-post &mdash; after osoji's findings drove a remediation pass &mdash; drops <em>across every task</em>.</p>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Act III &middot; the independent review</div>
+    <h2>QA findings by severity &mdash; and what they actually look&nbsp;like.</h2>
+
+    <div class="grid-2" style="margin-top:1.5rem; gap:2.5rem; align-items:start">
+      <div>
+        <div class="chart-frame">
+          <svg id="qabars" viewBox="0 0 720 380" width="100%" style="display:block; font-family: var(--font-mono); font-size: 11px"></svg>
+          <div class="chart-legend" style="font-size:0.65rem">
+            <div><span class="legend-swatch" style="background:#8a8580"></span>Sonnet control</div>
+            <div><span class="legend-swatch" style="background:#c4402f"></span>Sonnet + osoji</div>
+            <div><span class="legend-swatch" style="background:#d4715e; border:1px solid #c4402f"></span>Opus control</div>
+          </div>
+          <p class="body" style="margin-top:0.5rem; font-size:0.75rem; color:var(--text-3)">Mean per trial &middot; Sonnet n=10, Opus n=8 &middot; error bars = sigma &middot; minor severities omitted as noise</p>
+        </div>
+      </div>
+
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--border-subtle); border: 1px solid var(--border-subtle)">
+        <div style="background: var(--surface-1); padding: 1rem 1.1rem">
+          <div class="label" style="color:var(--accent); margin-bottom: 0.4rem; font-size: 0.62rem">Bug &middot; blocking</div>
+          <p style="font-size: 0.78rem; color: var(--text-2); line-height: 1.55; margin-bottom: 0.4rem">"<span style="color:var(--text-1)">POST /users/signup accepts no password</span> and returns HTTP 201 with a valid auth token. A passwordless account is created."</p>
+          <p style="font-size: 0.65rem; color: var(--text-muted); font-family: var(--font-mono)">control trial &middot; auth-users task</p>
+        </div>
+        <div style="background: var(--surface-1); padding: 1rem 1.1rem">
+          <div class="label" style="color:var(--accent-soft); margin-bottom: 0.4rem; font-size: 0.62rem">Bug &middot; confusing</div>
+          <p style="font-size: 0.78rem; color: var(--text-2); line-height: 1.55; margin-bottom: 0.4rem">"<span style="color:var(--text-1)">Invalid status values silently ignored on PUT</span> &mdash; returns 200 with status unchanged instead of 400 validation error."</p>
+          <p style="font-size: 0.65rem; color: var(--text-muted); font-family: var(--font-mono)">treatment trial &middot; task-resources</p>
+        </div>
+        <div style="background: var(--surface-1); padding: 1rem 1.1rem">
+          <div class="label" style="color:var(--accent); margin-bottom: 0.4rem; font-size: 0.62rem">Doc gap &middot; blocking</div>
+          <p style="font-size: 0.78rem; color: var(--text-2); line-height: 1.55; margin-bottom: 0.4rem">"<span style="color:var(--text-1)">No auth mechanism documented</span> &mdash; every endpoint requires a token. A reader following the docs exactly hits 401 on every call."</p>
+          <p style="font-size: 0.65rem; color: var(--text-muted); font-family: var(--font-mono)">control trial &middot; whole README</p>
+        </div>
+        <div style="background: var(--surface-1); padding: 1rem 1.1rem">
+          <div class="label" style="color:var(--accent-soft); margin-bottom: 0.4rem; font-size: 0.62rem">Doc gap &middot; confusing</div>
+          <p style="font-size: 0.78rem; color: var(--text-2); line-height: 1.55; margin-bottom: 0.4rem">"<span style="color:var(--text-1)">Docs show GET /projects returning a plain array</span> &mdash; actual response is <span style="font-family:var(--font-mono)">{items:[...], hasMore:false}</span>. Client code breaks."</p>
+          <p style="font-size: 0.65rem; color: var(--text-muted); font-family: var(--font-mono)">treatment trial &middot; pagination-perf</p>
+        </div>
+      </div>
+    </div>
+
+    <p class="body" style="margin-top:1.5rem; max-width: 1000px; font-size:0.88rem">QA was a fresh Claude Code session &mdash; no source access, blinded to condition &mdash; running seven acceptance scenarios per trial. "Blocking" means a customer couldn't complete the flow without reading the source. "Confusing" means the API works, but the docs lie or the behavior surprises.</p>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Act III &middot; the twist</div>
+    <h2>Then we ran the same scenario on <em>Opus</em> &mdash; and Opus alone closed roughly the same ground as Sonnet + osoji.</h2>
+    <p class="lede" style="margin-top:1.5rem">A second run, identical experiment, swapped only the subject model. 10 control trials, no shadow docs, no remediation &mdash; just a stronger model doing the same work.</p>
+
+    <div class="data-table" style="margin-top:2.5rem">
+      <div class="h">QA findings / trial</div>
+      <div class="h r sep">Sonnet &middot; control</div>
+      <div class="h r sep">Sonnet + osoji</div>
+      <div class="h r sep">Opus &middot; control</div>
+
+      <div class="c">Total findings</div>
+      <div class="c r sep">22.10</div>
+      <div class="c r sep accent">16.20</div>
+      <div class="c r sep accent">16.25</div>
+
+      <div class="c">Doc &middot; blocking</div>
+      <div class="c r sep">5.30</div>
+      <div class="c r sep good">1.00</div>
+      <div class="c r sep">1.38</div>
+
+      <div class="c">Bug &middot; blocking</div>
+      <div class="c r sep">2.90</div>
+      <div class="c r sep">1.90</div>
+      <div class="c r sep good">0.50</div>
+
+      <div class="c" style="background:var(--surface-2)">Cost / trial</div>
+      <div class="c r sep" style="background:var(--surface-2)">$5.57</div>
+      <div class="c r sep good" style="background:var(--surface-2); font-weight: 400">$9.82</div>
+      <div class="c r sep" style="background:var(--surface-2); color: var(--accent); font-weight: 400">$28.56</div>
+
+      <div class="c last muted">Trials</div>
+      <div class="c last sep r muted">n = 10</div>
+      <div class="c last sep r muted">n = 10</div>
+      <div class="c last sep r muted">n = 8*</div>
+    </div>
+
+    <div class="grid-2" style="margin-top:2.5rem; gap:2.5rem">
+      <div class="tile flat">
+        <h3>Outcomes &mdash; effectively a tie</h3>
+        <p class="body">On total findings, a model upgrade matches the tooling intervention. On bug-blocking, Opus pulls ahead &mdash; strong models catch security/correctness errors unprompted. On doc-blocking, the shadow-docs cadence still wins by a nose.</p>
+      </div>
+      <div class="tile flat">
+        <h3>Cost &mdash; not a tie</h3>
+        <p class="body">Opus is <em>~3&times; the cost</em> of Sonnet + osoji per trial, and ~5&times; the cost of Sonnet control. The interesting follow-up is whether Opus + osoji <em>stacks</em> &mdash; that's the next run. For now: osoji gets you Opus-grade outcomes at Sonnet prices.</p>
+      </div>
+    </div>
+
+    <p class="body" style="margin-top:1.5rem; font-size:0.78rem; color: var(--text-muted); font-style: italic">* Opus n=8 excludes two trials where the QA evaluator failed under load. Cost figures use Anthropic public API pricing &mdash; see next slide for the breakdown and assumptions.</p>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Act III &middot; the cost</div>
+    <h2>Where the dollars go.</h2>
+    <p class="lede" style="margin-top:1.5rem">Per-trial cost, averaged across all trials in each condition. Treatment costs are decomposed into the three buckets the agent actually spent tokens on. The post-remediation audit is shown but excluded from the trial-cost total &mdash; that audit is for analysis, not for the agent's work.</p>
+
+    <div class="grid-3" style="margin-top:2.5rem; gap: 1px; background: var(--border-subtle); border: 1px solid var(--border-subtle)">
+
+      <div style="background: var(--surface-elevated); padding: var(--sp-8)">
+        <div class="label">Sonnet &middot; control</div>
+        <h3 style="margin-top: var(--sp-3); margin-bottom: var(--sp-6)">Just the agent's work</h3>
+        <div style="font-family: var(--font-mono); font-size: 0.82rem">
+          <div style="display:flex; justify-content:space-between; padding: 0.5rem 0; border-bottom: 1px solid var(--border-subtle)">
+            <span style="color:var(--text-2)">subject (task)</span>
+            <span style="color:var(--text-1)">$5.57</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; padding: 0.8rem 0 0.4rem; font-size: 0.78rem">
+            <span style="color: var(--text-3); letter-spacing: 0.12em; text-transform: uppercase; font-size: 0.65rem">Total / trial</span>
+          </div>
+          <div style="font-family: var(--font-serif); font-size: 2.6rem; font-weight: 300; color: var(--text-1); line-height: 1">$5.57</div>
+          <div style="color: var(--text-muted); font-size: 0.72rem; margin-top: var(--sp-3); line-height: 1.5">~6.8M tokens / trial across the 5 tasks. Mostly cache reads.</div>
+        </div>
+      </div>
+
+      <div style="background: var(--surface-elevated); padding: var(--sp-8); position: relative">
+        <div class="label" style="color: var(--accent)">Sonnet + osoji</div>
+        <h3 style="margin-top: var(--sp-3); margin-bottom: var(--sp-6)">Four buckets</h3>
+        <div style="font-family: var(--font-mono); font-size: 0.82rem">
+          <div style="display:flex; justify-content:space-between; padding: 0.4rem 0; border-bottom: 1px solid var(--border-subtle)">
+            <span style="color:var(--text-2)">subject (task)</span>
+            <span style="color:var(--text-1)">$4.94</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; padding: 0.4rem 0; border-bottom: 1px solid var(--border-subtle)">
+            <span style="color:var(--text-2)">osoji audit</span>
+            <span style="color:var(--text-1)">$4.38</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; padding: 0.4rem 0; border-bottom: 1px solid var(--border-subtle)">
+            <span style="color:var(--text-2)">remediation</span>
+            <span style="color:var(--text-1)">$0.50</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; padding: 0.8rem 0 0.4rem; font-size: 0.78rem">
+            <span style="color: var(--text-3); letter-spacing: 0.12em; text-transform: uppercase; font-size: 0.65rem">All-in / trial</span>
+          </div>
+          <div style="font-family: var(--font-serif); font-size: 2.6rem; font-weight: 300; color: var(--accent); line-height: 1">$9.82</div>
+          <div style="color: var(--text-muted); font-size: 0.72rem; margin-top: var(--sp-3); line-height: 1.5">Post-remediation audit: $3.46 / trial &mdash; <em>not counted</em>, it's for our analysis.</div>
+        </div>
+      </div>
+
+      <div style="background: var(--surface-elevated); padding: var(--sp-8)">
+        <div class="label">Opus &middot; control</div>
+        <h3 style="margin-top: var(--sp-3); margin-bottom: var(--sp-6)">Just the agent's work</h3>
+        <div style="font-family: var(--font-mono); font-size: 0.82rem">
+          <div style="display:flex; justify-content:space-between; padding: 0.5rem 0; border-bottom: 1px solid var(--border-subtle)">
+            <span style="color:var(--text-2)">subject (task)</span>
+            <span style="color:var(--text-1)">$28.56</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; padding: 0.8rem 0 0.4rem; font-size: 0.78rem">
+            <span style="color: var(--text-3); letter-spacing: 0.12em; text-transform: uppercase; font-size: 0.65rem">Total / trial</span>
+          </div>
+          <div style="font-family: var(--font-serif); font-size: 2.6rem; font-weight: 300; color: var(--text-1); line-height: 1">$28.56</div>
+          <div style="color: var(--text-muted); font-size: 0.72rem; margin-top: var(--sp-3); line-height: 1.5">~10.8M tokens / trial. Same prompts, ~5x the bill for ~equal QA outcomes.</div>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="grid-2" style="margin-top:2rem; gap: 2.5rem">
+      <div class="tile flat">
+        <h3>The cost-per-quality story</h3>
+        <p class="body">Opus control matches Sonnet + osoji on QA findings &mdash; at <em>~3&times; the price per trial</em>. The audit dominates osoji's cost (medium model reading every file twice), but the remediation pass is almost free because it's just a focused diff.</p>
+      </div>
+      <div class="tile flat">
+        <h3>What's not in these numbers</h3>
+        <p class="body">Proctor overhead (~0% of cost in practice), QA evaluator runs, and the post-remediation audit (excluded by design). Add them if you want a total experimental bill &mdash; subtract them if you're comparing the agent's working cost.</p>
+      </div>
+    </div>
+
+    <p class="body" style="margin-top:1.5rem; font-size:0.72rem; color: var(--text-muted); font-style: italic; line-height: 1.6">Pricing: Anthropic public API rates &mdash; Sonnet 4.6 $3/$15 per MTok in/out, Opus 4.7 $15/$75 per MTok in/out. Cache writes priced at 1.25&times; input, cache reads at 0.10&times; input. Token counts include input, output, cache-creation, and cache-read for every API call within each bucket.</p>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="slide-inner">
+    <div class="eyebrow">Closing</div>
+    <h2>Three Takeaways.</h2>
+    <div class="grid-3" style="margin-top:3rem; gap:2rem">
+      <div class="tile flat">
+        <div class="label">For builders</div>
+        <h3 style="margin-top:0.75rem">LLM UX is a design surface.</h3>
+        <p class="body" style="margin-top:0.75rem">If your product surface is read by an agent, design it like one. Line numbers in API responses. Quiet by default. Structured fields, not screen-scraped text. The wins are large and the cost is low.</p>
+      </div>
+      <div class="tile flat">
+        <div class="label">For operators</div>
+        <h3 style="margin-top:0.75rem">The cruft will bite.</h3>
+        <p class="body" style="margin-top:0.75rem">If your team ships with agents, your codebase is accumulating contradictions faster than you think. Budget for cleanup &mdash; or for tooling that does it automatically &mdash; before the agents start tripping over their own work.</p>
+      </div>
+      <div class="tile flat">
+        <div class="label">For funders</div>
+        <h3 style="margin-top:0.75rem">AI-generated code needs AI-maintenance.</h3>
+        <p class="body" style="margin-top:0.75rem">The first wave of AI tooling helped humans write code with AI. The next wave will help AI write code that <em>other AI</em> can keep maintaining. Osoji is one shot at that; there are many more to take.</p>
+      </div>
+    </div>
+    <div style="margin-top:4rem; display:flex; gap:3rem; flex-wrap:wrap; font-family:var(--font-mono); font-size:0.78rem; color:var(--text-2)">
+      <div><span style="color:var(--text-muted)">&rarr;</span> github.com/debugmcp/mcp-debugger</div>
+      <div><span style="color:var(--text-muted)">&rarr;</span> osojicode.ai</div>
+      <div><span style="color:var(--text-muted)">&rarr;</span> John Franklin &middot; john.franklin@osojicode.ai</div>
+    </div>
+    <p class="lede" style="margin-top:2.5rem; font-style:italic">Thanks. Happy to take questions.</p>
+  </div>
+</section>
+
+</div>
+
+<script>
+  var boxData = {
+    control: {
+      0: [0, 0, 0, 2, 1, 0, 0, 0, 0, 1],
+      1: [1, 1, 0, 2, 0, 0, 0, 0, 1, 0],
+      2: [4, 2, 4, 3, 6, 5, 3, 1, 3],
+      3: [7, 3, 1, 9, 0, 3, 4, 3, 6],
+      4: [1, 7, 6, 1, 5, 1]
+    },
+    pre: {
+      0: [0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
+      1: [0, 3, 4, 5, 1, 0, 0, 0, 2, 1],
+      2: [3, 5, 0, 0, 4, 3, 3, 4, 7],
+      3: [0, 11, 6, 1, 0, 4, 0, 0, 5, 0],
+      4: [0, 13, 3, 2, 0, 2, 5, 0, 1]
+    },
+    post: {
+      0: [0, 2, 1, 0, 0, 0, 0, 0, 0, 0],
+      1: [0, 1, 0, 0, 0, 1, 0, 0, 0, 0],
+      2: [0, 5, 5, 1, 0, 0, 0, 2, 0],
+      3: [0, 3, 6, 0, 0, 1, 0, 0, 1, 0],
+      4: [2, 4, 2, 0, 0, 0, 4, 0, 0]
+    }
+  };
+
+  var qaData = [
+    { label: "Doc blocking",    sonnet: 5.30, sonnetSd: 1.64, treatment: 1.00, treatmentSd: 2.83, opus: 1.38, opusSd: 1.60 },
+    { label: "Doc confusing",   sonnet: 5.20, sonnetSd: 2.82, treatment: 2.70, treatmentSd: 1.89, opus: 4.00, opusSd: 1.20 },
+    { label: "Bug blocking",    sonnet: 2.90, sonnetSd: 1.66, treatment: 1.90, treatmentSd: 1.29, opus: 0.50, opusSd: 0.53 },
+    { label: "Bug confusing",   sonnet: 5.80, sonnetSd: 2.53, treatment: 4.80, treatmentSd: 1.99, opus: 3.75, opusSd: 2.05 }
+  ];
+
+  function quantile(sorted, q) {
+    var pos = (sorted.length - 1) * q;
+    var base = Math.floor(pos);
+    var rest = pos - base;
+    if (sorted[base + 1] !== undefined) {
+      return sorted[base] + rest * (sorted[base + 1] - sorted[base]);
+    }
+    return sorted[base];
+  }
+  function summary(arr) {
+    var s = arr.slice().sort(function(a, b){ return a - b; });
+    return { n: s.length, min: s[0], q1: quantile(s, 0.25), median: quantile(s, 0.5), q3: quantile(s, 0.75), max: s[s.length - 1] };
+  }
+
+  function renderBoxplot() {
+    var svg = document.getElementById("boxplot");
+    if (!svg) return;
+    var W = 1080, H = 420, padL = 50, padR = 30, padT = 30, padB = 60;
+    var innerW = W - padL - padR;
+    var innerH = H - padT - padB;
+    var yMax = 14;
+    function y(v) { return padT + innerH * (1 - v / yMax); }
+
+    var groupW = innerW / 5;
+    var boxW = groupW / 4.5;
+    var cells = ["control", "pre", "post"];
+    var colors = {
+      control: { stroke: "#8a8580", fill: "rgba(138,133,128,0.15)", dot: "#8a8580" },
+      pre:     { stroke: "#e0a99e", fill: "rgba(224,169,158,0.25)", dot: "#e0a99e" },
+      post:    { stroke: "#c4402f", fill: "rgba(196,64,47,0.18)", dot: "#c4402f" }
+    };
+
+    var parts = [];
+    for (var v = 0; v <= yMax; v += 2) {
+      var yp = y(v);
+      parts.push('<line x1="' + padL + '" y1="' + yp + '" x2="' + (W - padR) + '" y2="' + yp + '" stroke="#edecea" stroke-width="1"/>');
+      parts.push('<text x="' + (padL - 8) + '" y="' + (yp + 4) + '" text-anchor="end" fill="#b8b4ad" font-size="10">' + v + '</text>');
+    }
+    parts.push('<text x="' + (padL - 38) + '" y="' + (padT + innerH/2) + '" text-anchor="middle" fill="#5c5850" font-size="11" transform="rotate(-90 ' + (padL - 38) + ' ' + (padT + innerH/2) + ')">audit errors</text>');
+
+    var taskNames = ["crud-projects","task-resources","auth-users","realtime-deps","pagination-perf"];
+    for (var t = 0; t < 5; t++) {
+      var cx = padL + groupW * (t + 0.5);
+      parts.push('<text x="' + cx + '" y="' + (H - padB + 18) + '" text-anchor="middle" fill="#5c5850" font-size="11">task ' + t + '</text>');
+      parts.push('<text x="' + cx + '" y="' + (H - padB + 34) + '" text-anchor="middle" fill="#b8b4ad" font-size="10">' + taskNames[t] + '</text>');
+
+      for (var c = 0; c < cells.length; c++) {
+        var cell = cells[c];
+        var data = boxData[cell][t];
+        if (!data || data.length === 0) continue;
+        var s = summary(data);
+        var xCenter = padL + groupW * (t + 0.15) + boxW * c * 1.05 + boxW / 2;
+        var xLeft = xCenter - boxW / 2;
+        var xRight = xCenter + boxW / 2;
+        var col = colors[cell];
+
+        parts.push('<line x1="' + xCenter + '" y1="' + y(s.min) + '" x2="' + xCenter + '" y2="' + y(s.max) + '" stroke="' + col.stroke + '" stroke-width="1"/>');
+        parts.push('<line x1="' + (xCenter - boxW/3) + '" y1="' + y(s.min) + '" x2="' + (xCenter + boxW/3) + '" y2="' + y(s.min) + '" stroke="' + col.stroke + '" stroke-width="1"/>');
+        parts.push('<line x1="' + (xCenter - boxW/3) + '" y1="' + y(s.max) + '" x2="' + (xCenter + boxW/3) + '" y2="' + y(s.max) + '" stroke="' + col.stroke + '" stroke-width="1"/>');
+        var boxTop = Math.min(y(s.q1), y(s.q3));
+        var boxBot = Math.max(y(s.q1), y(s.q3));
+        var boxH = Math.max(2, boxBot - boxTop);
+        parts.push('<rect x="' + xLeft + '" y="' + boxTop + '" width="' + boxW + '" height="' + boxH + '" fill="' + col.fill + '" stroke="' + col.stroke + '" stroke-width="1.2"/>');
+        parts.push('<line x1="' + xLeft + '" y1="' + y(s.median) + '" x2="' + xRight + '" y2="' + y(s.median) + '" stroke="' + col.stroke + '" stroke-width="2"/>');
+        for (var i = 0; i < data.length; i++) {
+          var jitter = ((i * 37 + 17) % 1000) / 1000 * (boxW * 0.6) - (boxW * 0.3);
+          parts.push('<circle cx="' + (xCenter + jitter) + '" cy="' + y(data[i]) + '" r="2" fill="' + col.dot + '" opacity="0.55"/>');
+        }
+      }
+    }
+    parts.push('<line x1="' + padL + '" y1="' + (padT + innerH) + '" x2="' + (W - padR) + '" y2="' + (padT + innerH) + '" stroke="#dedad4" stroke-width="1"/>');
+    svg.innerHTML = parts.join("");
+  }
+
+  function renderQABars() {
+    var svg = document.getElementById("qabars");
+    if (!svg) return;
+    var W = 720, H = 380, padL = 50, padR = 20, padT = 30, padB = 70;
+    var innerW = W - padL - padR;
+    var innerH = H - padT - padB;
+    var yMax = 9;
+    function y(v) { return padT + innerH * (1 - Math.min(v, yMax) / yMax); }
+
+    var groupW = innerW / qaData.length;
+    var barW = groupW / 5.0;
+    var barGap = barW * 0.12;
+
+    var series = [
+      { fill: "#8a8580", op: 0.7,  txt: "#5c5850", mk: "sonnet",    sk: "sonnetSd",    stroke: null },
+      { fill: "#c4402f", op: 0.85, txt: "#c4402f", mk: "treatment", sk: "treatmentSd", stroke: null },
+      { fill: "#d4715e", op: 0.85, txt: "#d4715e", mk: "opus",      sk: "opusSd",      stroke: "#c4402f" }
+    ];
+
+    var parts = [];
+    for (var v = 0; v <= yMax; v += 1) {
+      var yp = y(v);
+      parts.push('<line x1="' + padL + '" y1="' + yp + '" x2="' + (W - padR) + '" y2="' + yp + '" stroke="#edecea" stroke-width="1"/>');
+      parts.push('<text x="' + (padL - 8) + '" y="' + (yp + 4) + '" text-anchor="end" fill="#b8b4ad" font-size="10">' + v + '</text>');
+    }
+    parts.push('<text x="' + (padL - 38) + '" y="' + (padT + innerH/2) + '" text-anchor="middle" fill="#5c5850" font-size="11" transform="rotate(-90 ' + (padL - 38) + ' ' + (padT + innerH/2) + ')">findings per trial</text>');
+
+    for (var i = 0; i < qaData.length; i++) {
+      var g = qaData[i];
+      var cx = padL + groupW * (i + 0.5);
+      parts.push('<text x="' + cx + '" y="' + (H - padB + 22) + '" text-anchor="middle" fill="#5c5850" font-size="11">' + g.label + '</text>');
+
+      var totalW = barW * 3 + barGap * 2;
+      var startX = cx - totalW / 2;
+      for (var j = 0; j < series.length; j++) {
+        var s = series[j];
+        var x0 = startX + j * (barW + barGap);
+        var xCenter = x0 + barW / 2;
+        var mean = g[s.mk];
+        var sd = g[s.sk];
+        var top = y(mean);
+        var baseY = padT + innerH;
+        var strokeAttr = s.stroke ? ' stroke="' + s.stroke + '" stroke-width="1"' : '';
+        parts.push('<rect x="' + x0 + '" y="' + top + '" width="' + barW + '" height="' + (baseY - top) + '" fill="' + s.fill + '" opacity="' + s.op + '"' + strokeAttr + '/>');
+        var errTop = y(Math.min(yMax, mean + sd));
+        var errBot = y(Math.max(0, mean - sd));
+        parts.push('<line x1="' + xCenter + '" y1="' + errTop + '" x2="' + xCenter + '" y2="' + errBot + '" stroke="#2c2a26" stroke-width="1"/>');
+        parts.push('<line x1="' + (xCenter - 3) + '" y1="' + errTop + '" x2="' + (xCenter + 3) + '" y2="' + errTop + '" stroke="#2c2a26" stroke-width="1"/>');
+        parts.push('<line x1="' + (xCenter - 3) + '" y1="' + errBot + '" x2="' + (xCenter + 3) + '" y2="' + errBot + '" stroke="#2c2a26" stroke-width="1"/>');
+        parts.push('<text x="' + xCenter + '" y="' + (top - 5) + '" text-anchor="middle" fill="' + s.txt + '" font-size="9">' + mean.toFixed(1) + '</text>');
+      }
+    }
+    parts.push('<line x1="' + padL + '" y1="' + (padT + innerH) + '" x2="' + (W - padR) + '" y2="' + (padT + innerH) + '" stroke="#dedad4" stroke-width="1"/>');
+    svg.innerHTML = parts.join("");
+  }
+
+  var slides = document.querySelectorAll(".slide");
+  var total = slides.length;
+  var idx = 0;
+  var counter = document.getElementById("counter");
+  var progress = document.getElementById("progress");
+
+  function pad(n) { return n < 10 ? "0" + n : "" + n; }
+  function updateCounter() {
+    counter.textContent = pad(idx + 1) + " / " + pad(total);
+    progress.style.width = (((idx + 1) / total) * 100) + "%";
+  }
+  function show(i) {
+    if (i < 0) i = 0;
+    if (i >= total) i = total - 1;
+    slides[idx].classList.remove("active");
+    idx = i;
+    slides[idx].classList.add("active");
+    updateCounter();
+  }
+  document.addEventListener("keydown", function(e) {
+    if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") { e.preventDefault(); show(idx + 1); }
+    else if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); show(idx - 1); }
+    else if (e.key === "Home") { e.preventDefault(); show(0); }
+    else if (e.key === "End") { e.preventDefault(); show(total - 1); }
+  });
+  document.addEventListener("click", function(e) {
+    if (e.target.closest("button") || e.target.closest("a") || e.target.closest("input")) return;
+    if (e.clientX > window.innerWidth * 0.5) show(idx + 1);
+    else show(idx - 1);
+  });
+
+  var themeToggle = document.getElementById("themeToggle");
+  var rootEl = document.documentElement;
+  try {
+    var saved = localStorage.getItem("osoji-theme");
+    if (saved) rootEl.setAttribute("data-theme", saved);
+    else if (window.matchMedia("(prefers-color-scheme: dark)").matches) rootEl.setAttribute("data-theme", "dark");
+  } catch (e) {}
+  function syncThemeIcons() {
+    var t = rootEl.getAttribute("data-theme");
+    themeToggle.querySelector(".icon-sun").style.display = t === "dark" ? "block" : "none";
+    themeToggle.querySelector(".icon-moon").style.display = t === "dark" ? "none" : "block";
+  }
+  themeToggle.addEventListener("click", function(e) {
+    e.stopPropagation();
+    var next = rootEl.getAttribute("data-theme") === "light" ? "dark" : "light";
+    rootEl.setAttribute("data-theme", next);
+    try { localStorage.setItem("osoji-theme", next); } catch (e) {}
+    syncThemeIcons();
+  });
+  syncThemeIcons();
+
+  updateCounter();
+  renderBoxplot();
+  renderQABars();
+</script>
+
+</body>
+</html>
