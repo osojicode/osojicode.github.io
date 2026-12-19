@@ -62,7 +62,15 @@ no third-party material (the site's own API, an address shown as text), add an
 that a `script`, `link`, image or frame element loads cannot be acknowledged.
 
 **A new kind of file.** A tracked file of a kind the check does not know how to
-read fails, as does a font file that is not listed under `[[vendored]]`.
+read fails, as does a font file that is not listed under `[[vendored]]`. A
+script has to be kept in a `.js`, `.mjs` or `.cjs` file and a stylesheet in a
+`.css` file.
+
+**Things the check refuses because it cannot follow them:** a `base` element,
+a `srcdoc` attribute, a frame or script whose address is `javascript:` or
+`data:`, a self-closed `script` or `style` element in an HTML page, capital
+letters in the attribute names of an SVG or XHTML file, and a `.nojekyll`
+file.
 
 ## Running the check locally
 
@@ -78,8 +86,15 @@ values with the package files, as the workflow does, install the lock first
 
 ## What the check cannot see
 
+- It is built to catch what gets added to a site in the ordinary course of
+  work. It reads addresses in the forms a browser accepts and fails on what it
+  cannot follow, but someone set on hiding an address from it, in a repository
+  they can change, can also change the check.
 - It reads addresses written out in the site's files. An address a script
   assembles while the page runs is not seen.
+- It reads the files as they are published. If the site starts using a site
+  generator's templates or data files, the check has to read the generated
+  pages instead.
 - Third-party code, text or images copied into the site's own files are found
   only when the file carries a license or copyright notice. A copied file with
   no notice, or an image, looks like the site's own work.

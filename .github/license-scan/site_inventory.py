@@ -32,7 +32,11 @@ the same allow list as the npm packages.
 
 What it cannot see: an address a script assembles while the page runs, and
 third-party text, code or images copied into the site's own files without a
-notice. It reads addresses and notices written out in the files.
+notice. It reads addresses and notices written out in the files, as those
+files are published; it does not run a site generator. It is built to catch
+what gets added to a site in the ordinary course of work. Someone set on
+hiding an address from it, in a repository they can change, can also change
+the check.
 
 Standard library only. Python 3.11 or later.
 """
@@ -103,12 +107,19 @@ _LOADING_ATTRS: dict[str, tuple[str, ...]] = {
 _EXACT_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$")
 
 # An address of another host, wherever it is written. Backslashes are turned
-# into slashes before these run, as a browser does.
+# into slashes before these run, as a browser does. The second form is an
+# address with no scheme ("//host/x.js"); the host may be anything.
 _SCHEME_ADDRESS_RE = re.compile(r"(?i)\b(https?:/*[^\s\"'`<>)]+)")
-_RELATIVE_ADDRESS_RE = re.compile(r"[\"'`(=,]\s*(/{2,}[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+[^\s\"'`<>)]*)")
+_RELATIVE_ADDRESS_RE = re.compile(r"[\"'`(=,]\s*(/{2,}[^\s/\"'`<>)(,=][^\s\"'`<>)]*)")
+# A second address inside one (a share link carries one; so can a disguise).
+_EMBEDDED_ADDRESS_RE = re.compile(r"(?i)https?:/*[^\s/]|/{2,}[^\s/]")
 # A markdown link whose text holds no image and no other link.
 _MARKDOWN_LINK_RE = re.compile(r"(?<![!\]])\[[^\[\]\n]*\]\(\s*<?((?:https?:)?//[^\s)>]+)")
-_CONTROL_RE = re.compile(r"[\x00-\x20]+")
+# The start of an address with tabs or line breaks inside it (possible in a
+# template literal). A browser drops them, so "https:<line break>//host" is
+# an address.
+_SPLIT_ADDRESS_RE = re.compile(
+    r"(?i)h[\t\r\n]*t[\t\r\n]*t[\t\r\n]*p[\t\r\n]*s?[\t\r\n]*:[\t\r\n]*/[\t\r\n]*/|/[\t\r\n]+/")
 # Escapes a script or a stylesheet may use to spell a character. In each, the
 # last alternative is "a backslash before any other character", which both
 # languages read as that character.
@@ -116,9 +127,15 @@ _JS_ESCAPE_RE = re.compile(
     r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\([0-7]{1,3})"
     r"|\\(\r?\n|[tnrfvb])|\\(.)", re.DOTALL)
 _CSS_ESCAPE_RE = re.compile(r"\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?|\\(\r?\n)|\\(.)", re.DOTALL)
+_ENTITY_RE = re.compile(r"&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);?")
+_ASCII_SPACE = " \t\n\f\r"
 
-# Identifiers that look like addresses and are never fetched.
-_NAMESPACE_PREFIX = "http://www.w3.org/"
+# Namespace names. They look like addresses and are never fetched.
+_NAMESPACES = frozenset({
+    "http://www.w3.org/1999/xhtml", "http://www.w3.org/2000/svg",
+    "http://www.w3.org/1999/xlink", "http://www.w3.org/1998/Math/MathML",
+    "http://www.w3.org/XML/1998/namespace", "http://www.w3.org/2000/xmlns/",
+})
 
 # A comment that marks a file as someone's licensed work.
 _BANNER_RE = re.compile(
@@ -159,13 +176,14 @@ class Reference(NamedTuple):
 def normalize_address(value: str) -> str | None:
     """Return the address as ``scheme://rest`` if it names another host.
 
-    A browser drops tabs and line breaks inside an address, reads a backslash
-    as a slash, ignores the case of the scheme, and treats ``https:host`` and
-    ``https:/host`` like ``https://host``. Returns None for an address on
-    this site (a path) or of another kind (``data:``, ``mailto:``).
+    A browser trims an address, drops tabs and line breaks inside it, reads
+    a backslash as a slash, ignores the case of the scheme, and treats
+    ``https:host`` and ``https:/host`` like ``https://host``. Returns None
+    for an address on this site (a path) or of another kind (``data:``,
+    ``mailto:``).
     """
-    cleaned = _CONTROL_RE.sub("", value).replace("\\", "/")
-    match = re.match(r"(?i)(https?):/*(.*)", cleaned)
+    cleaned = re.sub(r"[\t\r\n]", "", value.strip("".join(map(chr, range(33))))).replace("\\", "/")
+    match = re.match(r"(?i)(https?):/*(.*)", cleaned, re.DOTALL)
     if match:
         return f"{match.group(1).lower()}://{match.group(2)}"
     if cleaned.startswith("//"):
@@ -181,23 +199,22 @@ def _line_of(text: str, offset: int) -> int:
     return text.count("\n", 0, offset) + 1
 
 
-# The start of an address with tabs or line breaks inside it (possible in a
-# template literal). A browser drops them, so "https:<line break>//host" is
-# an address.
-_SPLIT_ADDRESS_RE = re.compile(
-    r"(?i)h[\t\r\n]*t[\t\r\n]*t[\t\r\n]*p[\t\r\n]*s?[\t\r\n]*:[\t\r\n]*/[\t\r\n]*/|/[\t\r\n]+/")
-
-
 def _rejoin(match: re.Match[str]) -> str:
     """The match without its tabs and line breaks, padded to the same length."""
     joined = re.sub(r"[\t\r\n]", "", match.group(0))
     return " " * (len(match.group(0)) - len(joined)) + joined
 
 
-def _occurrences(text: str) -> list[tuple[str, int]]:
-    """``(address, offset)`` for every address of another host written in ``text``."""
+class Occurrence(NamedTuple):
+    raw: str
+    offset: int
+    embedded: list[tuple[str, int]]  # further addresses inside this one
+
+
+def _occurrences(text: str) -> list[Occurrence]:
+    """Every address of another host written in ``text``, with its offset."""
     flattened = _SPLIT_ADDRESS_RE.sub(_rejoin, text.replace("\\", "/"))
-    found: list[tuple[str, int]] = []
+    found: list[Occurrence] = []
     taken: list[tuple[int, int]] = []
     for pattern in (_SCHEME_ADDRESS_RE, _RELATIVE_ADDRESS_RE):
         for match in pattern.finditer(flattened):
@@ -206,9 +223,27 @@ def _occurrences(text: str) -> list[tuple[str, int]]:
                 continue
             taken.append((start, end))
             raw = match.group(1).rstrip(".,;:!?")
-            if normalize_address(raw):
-                found.append((raw, start))
-    return sorted(found, key=lambda item: item[1])
+            if not normalize_address(raw):
+                continue
+            head = len(re.match(r"(?i)(?:https?:)?/*", raw).group(0))
+            embedded = [
+                (raw[head + inner.start():], start + head + inner.start())
+                for inner in _EMBEDDED_ADDRESS_RE.finditer(raw[head:])
+            ]
+            found.append(Occurrence(raw, start, [e for e in embedded if normalize_address(e[0])]))
+    return sorted(found, key=lambda item: item.offset)
+
+
+def _flat(occurrences: Iterable[Occurrence]) -> list[tuple[str, int]]:
+    return [pair for item in occurrences for pair in [(item.raw, item.offset), *item.embedded]]
+
+
+class Decoded(NamedTuple):
+    """Text after decoding, with where each character came from."""
+
+    text: str
+    changed: list[bool]  # the character was produced, or its neighbour removed, by decoding
+    origin: list[int]    # its offset in the text as written
 
 
 def _character(code: str, base: int = 16) -> str:
@@ -216,57 +251,81 @@ def _character(code: str, base: int = 16) -> str:
     return chr(point) if point < 0x110000 and not 0xD800 <= point <= 0xDFFF else ""
 
 
-def decode_script_escapes(text: str) -> str:
-    """``text`` as a script's string literals spell it: ``"\\u0068ttps:"`` is ``https:``.
+def _script_escape(match: re.Match[str]) -> str:
+    code = match.group(1) or match.group(2) or match.group(3)
+    if code:
+        return _character(code)
+    if match.group(4):
+        return _character(match.group(4), 8)
+    # Group 5 is an escaped tab or line break, which a browser drops from an
+    # address; group 6 is a backslash before any other character.
+    return match.group(6) or ""
 
-    An escaped tab or line break is dropped: a browser drops them from an
-    address.
+
+def _style_escape(match: re.Match[str]) -> str:
+    return _character(match.group(1)) if match.group(1) else (match.group(3) or "")
+
+
+def _decode(source: Decoded | str, pattern: re.Pattern[str], replace) -> Decoded:
+    """``source`` with every match of ``pattern`` replaced, keeping track of what changed."""
+    if isinstance(source, str):
+        source = Decoded(source, [False] * len(source), list(range(len(source))))
+    text: list[str] = []
+    changed: list[bool] = []
+    origin: list[int] = []
+    removed = False
+
+    def copy(start: int, end: int) -> None:
+        nonlocal removed
+        for index in range(start, end):
+            text.append(source.text[index])
+            changed.append(source.changed[index] or removed)
+            origin.append(source.origin[index])
+            removed = False
+
+    position = 0
+    for match in pattern.finditer(source.text):
+        copy(position, match.start())
+        replacement = replace(match)
+        if replacement == match.group(0):
+            copy(match.start(), match.end())
+        else:
+            removed = removed or not replacement
+            for character in replacement:
+                text.append(character)
+                changed.append(True)
+                origin.append(source.origin[match.start()])
+        position = match.end()
+    copy(position, len(source.text))
+    return Decoded("".join(text), changed, origin)
+
+
+def _hidden_occurrences(variants: Iterable[Decoded]) -> list[tuple[str, int]]:
+    """Addresses that exist only once escapes or entities are decoded.
+
+    Returns ``(address, offset in the text as written)``. An address counts
+    as hidden when any character of it was produced by the decoding: it is
+    then not what the plain reading of the file found at that place.
     """
-    def decode(match: re.Match[str]) -> str:
-        code = match.group(1) or match.group(2) or match.group(3)
-        if code:
-            return _character(code)
-        if match.group(4):
-            return _character(match.group(4), 8)
-        return match.group(6) or ""  # group 5: a line continuation or a control character
-    return _JS_ESCAPE_RE.sub(decode, text)
-
-
-def decode_style_escapes(text: str) -> str:
-    """``text`` as a stylesheet spells it: ``\\68 ttps:`` is ``https:``."""
-    def decode(match: re.Match[str]) -> str:
-        if match.group(1):
-            return _character(match.group(1))
-        return match.group(3) or ""
-    return _CSS_ESCAPE_RE.sub(decode, text)
-
-
-def _hidden_occurrences(text: str, variants: Iterable[str], key=None) -> list[tuple[str, int]]:
-    """Addresses that appear only once escapes or entities are decoded.
-
-    Each variant is ``text`` decoded one way. Whatever a variant contains
-    beyond what ``text`` itself contains was written in a disguised form.
-    The offset is the place in the variant, which is near the place in the
-    file when the variant keeps its line breaks and the last line otherwise.
-    """
-    key = key or normalize_address
     found: list[tuple[str, int]] = []
     for variant in variants:
-        if variant == text:
-            continue
-        plain = Counter(key(raw) for raw, _ in _occurrences(text))
-        for raw, offset in _occurrences(variant):
-            if plain[key(raw)] > 0:
-                plain[key(raw)] -= 1
-            else:
-                found.append((raw, min(offset, max(len(text) - 1, 0))))
+        for raw, offset in _flat(_occurrences(variant.text)):
+            if any(variant.changed[offset:offset + len(raw)]):
+                found.append((raw, variant.origin[offset] if variant.origin else 0))
     return found
 
 
 def mentions(text: str, path: str, first_line: int = 1) -> list[Reference]:
-    """Every address of another host written anywhere in a script or stylesheet."""
-    found = _occurrences(text) + _hidden_occurrences(
-        text, [decode_script_escapes(text), decode_style_escapes(text)])
+    """Every address of another host written anywhere in a script or stylesheet.
+
+    ``"\\u0068ttps://host"`` in a script and ``\\68 ttps://host`` in a
+    stylesheet both mean ``https://host`` to a browser, so the text is also
+    read with each language's character escapes spelled out.
+    """
+    found = _flat(_occurrences(text)) + _hidden_occurrences([
+        _decode(text, _JS_ESCAPE_RE, _script_escape),
+        _decode(text, _CSS_ESCAPE_RE, _style_escape),
+    ])
     return sorted(
         {Reference(raw, path, first_line + _line_of(text, offset) - 1) for raw, offset in found},
         key=lambda r: (r.line, r.url))
@@ -282,16 +341,31 @@ def _srcset_urls(value: str) -> list[str]:
     return [part.split()[0] for part in value.split(",") if part.split()]
 
 
-class _PageParser(HTMLParser):
-    """Sorts the addresses in an HTML or SVG document by what they do."""
+def _scheme(value: str) -> str:
+    """The scheme of an address as a browser reads it, lower case, or ""."""
+    cleaned = re.sub(r"[\t\r\n]", "", value.strip("".join(map(chr, range(33)))))
+    match = re.match(r"([A-Za-z][A-Za-z0-9+.-]*):", cleaned)
+    return match.group(1).lower() if match else ""
 
-    def __init__(self, path: str):
+
+class _PageParser(HTMLParser):
+    """Sorts the addresses in the attributes of an HTML or SVG document's elements."""
+
+    # Attribute names that decide what an element loads. In an XML document
+    # they are case-sensitive, and this parser lowers their case.
+    _DECIDING = frozenset({
+        "rel", "href", "src", "srcset", "data", "action", "integrity", "crossorigin",
+        "xlink:href", "poster", "imagesrcset", "srcdoc", "type",
+    })
+
+    def __init__(self, path: str, xml: bool = False):
         super().__init__(convert_charrefs=True)
         self.path = path
+        self.xml = xml
         self.loads: list[Reference] = []      # element attributes that load something
-        self.other: list[Reference] = []      # addresses in code, styles and other attributes
-        self.hyperlinks: list[str] = []       # addresses that only point somewhere
+        self.other: list[Reference] = []      # addresses in any other attribute
         self.notices: list[str] = []          # inline code and comments, for the banner check
+        self.local_code: list[tuple[str, str, int]] = []  # scripts and stylesheets of this site
         self.problems: list[str] = []
         # Where each start tag sits in the text, and the addresses read from it.
         self.spans: list[tuple[int, int, Counter[str]]] = []
@@ -310,26 +384,39 @@ class _PageParser(HTMLParser):
     def _line(self) -> int:
         return self.getpos()[0]
 
+    def _problem(self, message: str) -> None:
+        self.problems.append(f"{self.path}:{self._line()}: {message}")
+
     def _read(self, url: str) -> None:
         """Note an address this start tag's attributes were read to contain."""
         self._tag_addresses[_page_key(url)] += 1
 
-    def _link(self, url: str) -> None:
-        self._read(url)
-        self.hyperlinks.append(url)
-
     def _load(self, url: str, values: dict[str, str] | None) -> None:
-        integrity = None if values is None else values.get("integrity", "").strip()
+        integrity = None if values is None else values.get("integrity", "").strip(_ASCII_SPACE)
         self._read(url)
         self.loads.append(Reference(
             url.strip(), self.path, self._line(), integrity,
             values is not None and "crossorigin" in values, True))
 
+    def _inner(self, value: str) -> None:
+        """Addresses written inside an attribute value that is not itself one."""
+        found = {*mentions(value, self.path, self._line()),
+                 *mentions(unquote(value), self.path, self._line())}
+        for reference in found:
+            self._read(reference.url)
+        self.other += sorted(found)
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         line, column = self.getpos()
         start = self._line_starts[line - 1] + column
+        raw_tag = self.get_starttag_text() or ""
         self._tag_addresses = Counter()
-        self.spans.append((start, start + len(self.get_starttag_text() or ""), self._tag_addresses))
+        self.spans.append((start, start + len(raw_tag), self._tag_addresses))
+        if self.xml:
+            for name in re.findall(r"[\s\"']([A-Za-z:_-]+)\s*=", raw_tag):
+                if name != name.lower() and name.lower() in self._DECIDING:
+                    self._problem(f"the attribute name {name!r} has capital letters, which an "
+                                  "XML document reads as a different attribute")
         # A browser uses the first occurrence of a repeated attribute.
         values: dict[str, str] = {}
         for name, value in attrs:
@@ -337,9 +424,10 @@ class _PageParser(HTMLParser):
         if tag == "svg":
             self._svg_depth += 1
         if tag == "base" and values.get("href"):
-            self.problems.append(
-                f"{self.path}:{self._line()}: a base element changes where every relative "
-                "address on the page loads from; the check cannot follow that")
+            self._problem("a base element changes where every relative address on the page "
+                          "loads from; the check cannot follow that")
+        if "srcdoc" in values:
+            self._problem("a srcdoc attribute holds a whole document, which the check cannot read")
 
         handled: set[str] = set()
         if tag == "link" and "href" in values:
@@ -347,16 +435,22 @@ class _PageParser(HTMLParser):
             rels = set(values.get("rel", "").lower().split())
             if is_external(values["href"]):
                 if rels and rels <= _NAVIGATION_RELS:
-                    self._link(values["href"])
+                    self._read(values["href"])
                 else:
                     # A browser checks integrity for these relations only.
                     checked = bool(rels) and rels <= _INTEGRITY_RELS
                     self._load(values["href"], values if checked else None)
+            else:
+                self._inner(values["href"])
+                if "stylesheet" in rels:
+                    self.local_code.append(("stylesheet", values["href"], self._line()))
         for name in _HYPERLINK_ATTRS.get(tag, ()):
             if name in values:
                 handled.add(name)
                 if is_external(values[name]):
-                    self._link(values[name])
+                    self._read(values[name])
+                else:
+                    self._inner(values[name])
         for name in _LOADING_ATTRS.get(tag, ()):
             if name not in values:
                 continue
@@ -366,20 +460,28 @@ class _PageParser(HTMLParser):
             for url in (_srcset_urls(values[name]) if name == "srcset" else [values[name]]):
                 if is_external(url):
                     self._load(url, values if checked else None)
+                    continue
+                self._inner(url)
+                if tag in ("script", "iframe", "frame", "embed", "object") and \
+                        _scheme(url) in ("javascript", "data", "blob"):
+                    self._problem(f"a {tag} element whose address is itself code or a document "
+                                  f"({_scheme(url)}:); the check cannot read it")
+                elif tag == "script" and url.strip():
+                    self.local_code.append(("script", url, self._line()))
 
         # Every other attribute: an event handler, a style, an srcset on a
         # link, a data attribute a script reads. Any address in it counts.
         for name, value in values.items():
             if name in handled or name in ("integrity", "crossorigin"):
                 continue
-            if name == "xmlns" or name.startswith("xmlns:"):
-                self._link(value)  # a namespace name, never fetched
+            if (name == "xmlns" or name.startswith("xmlns:")) and re.fullmatch(r"https?://\S+", value):
+                self._read(value)  # a namespace name, never fetched
                 continue
-            found = ([Reference(value.strip(), self.path, self._line())] if is_external(value)
-                     else mentions(value, self.path, self._line()))
-            for reference in found:
-                self._read(reference.url)
-            self.other += found
+            if is_external(value):
+                self._read(value)
+                self.other.append(Reference(value.strip(), self.path, self._line()))
+            else:
+                self._inner(value)
 
         if tag in ("script", "style"):
             self._inside = tag
@@ -389,11 +491,10 @@ class _PageParser(HTMLParser):
         self.handle_starttag(tag, attrs)
         if tag in ("script", "style"):
             self._inside = None
-            # HTML has no self-closed script or style: a browser reads what
-            # follows as code, and this parser reads it as markup.
-            self.problems.append(
-                f"{self.path}:{self._line()}: a self-closed {tag} element; write it with a "
-                "closing tag")
+            if not self.xml:
+                # HTML has no self-closed script or style: a browser reads
+                # what follows as code, and this parser reads it as markup.
+                self._problem(f"a self-closed {tag} element; write it with a closing tag")
         if tag == "svg" and self._svg_depth:
             self._svg_depth -= 1
 
@@ -413,9 +514,8 @@ class _PageParser(HTMLParser):
             if tag == "script" and "<!--" in body and "<script" in body.lower():
                 # A browser can then read past the closing tag this parser
                 # stopped at.
-                self.problems.append(
-                    f"{self.path}:{self._line()}: a script that contains both '<!--' and "
-                    "'<script'; the check cannot tell where a browser ends it")
+                self._problem("a script that contains both '<!--' and '<script'; the check "
+                              "cannot tell where a browser ends it")
             self._inside = None
             self._buffer = []
 
@@ -428,40 +528,59 @@ def page_references(text: str, path: str) -> tuple[list[Reference], list[str], l
     their integrity details, and an address in any other attribute counts.
     Everything outside the start tags (code, styles, comments, text) is not
     left to the parser: every address written there counts, as does one that
-    appears anywhere in the file only after entities or escapes are decoded.
-    An address the parser read differently from a browser, or did not read
-    at all, is therefore still counted.
+    exists there only after entities or character escapes are decoded. An
+    address the parser read differently from a browser, or did not read at
+    all, is therefore still counted.
     """
-    parser = _PageParser(path)
+    suffix = Path(path).suffix.lower()
+    xml = suffix in (".xhtml", ".svg", ".xml")
+    parser = _PageParser(path, xml)
     parser.feed(text)
     parser.close()
+    problems = list(parser.problems)
+    if xml and re.search(r"(?i)<!ENTITY", text):
+        problems.append(f"{path}: declares its own entities, which the check cannot expand")
+    for kind, url, line in parser.local_code:
+        target = Path(urlsplit(url.strip()).path).suffix.lower()
+        wanted = SCRIPT_SUFFIXES if kind == "script" else STYLE_SUFFIXES
+        if target not in wanted:
+            problems.append(
+                f"{path}:{line}: a {kind} is loaded from {url.strip()!r}, a kind of file the check "
+                f"does not read as a {kind}")
+
+    def in_tag(offset: int) -> tuple[int, int, Counter[str]] | None:
+        return next((span for span in parser.spans if span[0] <= offset < span[1]), None)
 
     markdown_links: list[tuple[int, int]] = []
-    if path.lower().endswith((".md", ".markdown")):
+    if suffix in (".md", ".markdown"):
         markdown_links = [match.span(1) for match in _MARKDOWN_LINK_RE.finditer(text)]
 
     # An address written inside a start tag is accounted for only if the
     # parser read that same address from that same tag. Anything else in the
-    # file counts as it stands.
+    # file counts as it stands, together with any address inside it.
     unaccounted: list[tuple[str, int]] = []
-    for raw, offset in _occurrences(text):
-        tag = next((span for span in parser.spans if span[0] <= offset < span[1]), None)
-        if tag is not None and tag[2][_page_key(raw)] > 0:
-            tag[2][_page_key(raw)] -= 1
-        elif not any(start <= offset < end for start, end in markdown_links):
-            unaccounted.append((raw, offset))
+    for item in _occurrences(text):
+        tag = in_tag(item.offset)
+        if tag is not None and tag[2][_page_key(item.raw)] > 0:
+            tag[2][_page_key(item.raw)] -= 1
+        elif not any(start <= item.offset < end for start, end in markdown_links):
+            unaccounted += [(item.raw, item.offset), *item.embedded]
 
-    unescaped = html.unescape(text)
-    hidden = _hidden_occurrences(text, [
+    unescaped = _decode(text, _ENTITY_RE, lambda match: html.unescape(match.group(0)))
+    hidden = _hidden_occurrences([
         unescaped,
-        decode_script_escapes(text), decode_style_escapes(text),
-        decode_script_escapes(unescaped), decode_style_escapes(unescaped),
-    ], key=_page_key)
+        _decode(text, _JS_ESCAPE_RE, _script_escape), _decode(text, _CSS_ESCAPE_RE, _style_escape),
+        _decode(unescaped, _JS_ESCAPE_RE, _script_escape),
+        _decode(unescaped, _CSS_ESCAPE_RE, _style_escape),
+    ])
+    # The parser decodes attribute values itself, so a disguised address
+    # inside a start tag has already been read from there.
+    unaccounted += [(raw, offset) for raw, offset in hidden if in_tag(offset) is None]
+
     references = parser.loads + parser.other + [
-        Reference(raw, path, _line_of(text, offset)) for raw, offset in unaccounted + hidden
+        Reference(raw, path, _line_of(text, offset)) for raw, offset in unaccounted
     ]
-    return (sorted(set(references), key=lambda r: (r.line, r.url)), parser.notices,
-            parser.problems)
+    return sorted(set(references), key=lambda r: (r.line, r.url)), parser.notices, problems
 
 
 def tracked_files(root: Path) -> list[str]:
@@ -555,7 +674,10 @@ def resolve_reference(url: str) -> list[Resolved]:
     normalized = normalize_address(url)
     if normalized is None:
         return [Resolved("unknown", url, None, None)]
-    parts = urlsplit(normalized)
+    try:
+        parts = urlsplit(normalized)
+    except ValueError:  # not an address urlsplit can take apart
+        return [Resolved("unknown", url, None, None)]
     # An address with a user name or a port is not one of the plain forms
     # below, whatever host name appears in it.
     if "@" in parts.netloc or ":" in parts.netloc:
@@ -590,11 +712,9 @@ def resolve_reference(url: str) -> list[Resolved]:
                 continue
             # The older /css form joins families with "|".
             for item in value.split("|"):
-                family = item.split(":")[0].strip()
-                if family:
-                    families.append(family)
-        if not families:
-            return [Resolved("unknown", url, None, "no font family in the address")]
+                families.append(item.split(":")[0].strip())
+        if not families or not all(re.fullmatch(r"[A-Za-z0-9 ]+", family) for family in families):
+            return [Resolved("unknown", url, None, "no plain font family names in the address")]
         return [Resolved("font", family, None, None) for family in families]
 
     return [Resolved("unknown", url, None, None)]
@@ -673,7 +793,8 @@ def integrity_problem(reference: Reference, resolved: Resolved,
     if reference.integrity is None:
         return (f"{label} appears in code or in an element that cannot carry an "
                 "integrity attribute: load it with a script or link element")
-    tokens = reference.integrity.split()
+    # A browser splits the value on ASCII white space only.
+    tokens = [token for token in re.split(f"[{_ASCII_SPACE}]+", reference.integrity) if token]
     if not tokens:
         return f"{label} is loaded without an integrity attribute"
     if not reference.crossorigin:
@@ -707,6 +828,9 @@ def check(root: Path, inventory: Inventory, paths: Iterable[str] | None = None,
     problems = inventory.validate()
     scan = scan_site(root, paths)
     problems += scan.problems
+    if (root / ".nojekyll").exists():
+        problems.append(".nojekyll: with this file GitHub Pages publishes dot directories, "
+                        "which the check does not read")
 
     font_names = {str(f.get("family", "")).lower() for f in inventory.fonts}
     known_addresses = {
@@ -751,7 +875,8 @@ def check(root: Path, inventory: Inventory, paths: Iterable[str] | None = None,
                 else:
                     used_fonts.add(resolved.name.lower())
                     summary.append(f"{reference.where}: font {resolved.name}")
-            elif not reference.element and normalized.startswith(_NAMESPACE_PREFIX):
+            elif not reference.element and normalized.rstrip("/#") in _NAMESPACES | {
+                    n.rstrip("/") for n in _NAMESPACES}:
                 continue  # a namespace name in a stylesheet or script, never fetched
             elif not reference.element and normalized in known_addresses:
                 used_acknowledged.add(normalized)

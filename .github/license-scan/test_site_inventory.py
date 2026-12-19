@@ -132,6 +132,7 @@ class Addresses(unittest.TestCase):
             ("https://cdn.example.org/late", 2),
             ("//api.example.org/data", 3),
             ("https://fonts.example/a.css", 4),
+            ("//x.js", 5),                         # an address inside the one below
             ("https:////json.example//x.js", 5),   # backslashes read as slashes
             ("https://json.example/x.js", 5),      # and as the script's own escapes
             ("https://docs.example/page", 6),
@@ -201,6 +202,10 @@ class ResolvingReferences(unittest.TestCase):
                     "https://unpkg.com:8443/react@18.3.1/umd/x.js",
                     "https://x.cdn.jsdelivr.net/npm/d3@7.9.2/dist/d3.min.js",
                     "https://fonts.googleapis.com.evil.example/css2?family=DM+Sans",
+                    "https://evilfonts.googleapis.com/css2?family=DM+Sans",
+                    "https://fonts.googleapis.com/css2x?family=DM+Sans",
+                    "https://fonts.googleapis.com/css2?family=DM+Sans*/@import",
+                    "http://[x",
                     "https://evil.example\\@fonts.googleapis.com/css2?family=DM+Sans",
                     "https://evil.example/fonts.googleapis.com/css2?family=DM+Sans"):
             self.assertEqual(si.resolve_reference(url)[0].kind, "unknown", url)
@@ -281,6 +286,25 @@ class WhatAPageMayContain(SiteCase):
             "backslashes in code": '<script>s.src = "\\\\\\\\evil.example/x.js"</script>',
             "address in a tag the parser reads differently":
                 '<a href="https://example.org/ok" "https://evil.example/x.js">x</a>',
+            "host without a dot": '<script>s.src = "//intranet/x.js"</script>',
+            "host with other letters": '<script>s.src = "//b\u00fccher.example/x.js"</script>',
+            "host as numbers": '<script>s.src = "//2130706433/x.js"</script>',
+            "host in brackets": '<script>s.src = "//[::1]/x.js"; t = "http://[x";</script>',
+            "frame with code for an address": '<iframe src="javascript:import(\'%68ttps://evil.example/x.js\')"></iframe>',
+            "script with data for an address": '<script src="data:text/javascript,import(1)"></script>',
+            "whole document in an attribute": '<iframe srcdoc="&lt;script src=x&gt;"></iframe>',
+            "code address in a link": '<a href="javascript:import(\'https://evil.example/x.js\')">x</a>',
+            "encoded code address in a link": '<a href="javascript:import(\'%68ttps://evil.example/x.js\')">x</a>',
+            "namespace with a space paying for code":
+                '<script xmlns:q="ht tps://evil.example/x.js" src="javascript:import(\'https://evil.example/x.js\')"></script>',
+            "backslash link paying for an escaped address":
+                '<a href="\\\\evil.example/x.js">x</a><script>s.src = "\\u002f\\u002fevil.example/x.js"</script>',
+            "second address glued to a listed font":
+                f"<style>/* {FONT_URL}*/@import/**/url(//evil.example/x.css)</style>",
+            "image at a namespace host": '<img src="http://www.w3.org/x.png">',
+            "stylesheet image at a namespace host": "<style>a{background:url(http://www.w3.org/x.png)}</style>",
+            "stylesheet and canonical": '<link rel="stylesheet canonical" href="https://evil.example/x.css">',
+            "image set on a link": '<link rel="preload" as="image" href="/a.png" imagesrcset="/a 1x, //evil.example/b 2x">',
             "address in a tag beside the one it read":
                 '<a href="/local" title=x data-x=`https://evil.example/x.js`>x</a>',
             "spaced attribute in code": "<script>document.write('<script src= //evil.example/x.js>')</script>",
@@ -298,7 +322,8 @@ class WhatAPageMayContain(SiteCase):
         for name, extra in cases.items():
             with self.subTest(name):
                 problems = self.check({"index.html": page(extra)})
-                self.assertFlags(problems, "address of another host is not in the inventory")
+                self.assertTrue(problems, "the page passed")
+                self.assertTrue(all("index.html:" in p for p in problems), problems)
 
     def test_second_copy_of_a_hyperlinked_address_in_code_still_counts(self):
         extra = ('<a href="https://cdn.example/x.js">x</a>'
@@ -320,9 +345,44 @@ class WhatAPageMayContain(SiteCase):
                  "<a href='https://example.org/c'\n>z</a>next")
         self.assertEqual(self.check({"index.html": page(extra)}), [])
 
-    def test_hyperlink_written_with_entities_is_not_taken_on_trust(self):
-        problems = self.check({"index.html": page('<a href="&#104;ttps://example.org/a">x</a>')})
-        self.assertFlags(problems, "address of another host is not in the inventory: https://example.org/a")
+    def test_hyperlink_written_with_entities_is_still_a_hyperlink(self):
+        # The parser decodes the attribute itself and reads a hyperlink.
+        self.assertEqual(self.check({"index.html": page('<a href="&#104;ttps://example.org/a">x</a>')}), [])
+
+    def test_share_link_carrying_another_address_is_a_hyperlink(self):
+        extra = '<a href="https://share.example/intent?url=https://example.org/page&amp;t=1">share</a>'
+        self.assertEqual(self.check({"index.html": page(extra)}), [])
+
+    def test_xml_pages_are_read_case_sensitively(self):
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg">'
+               '<link REL="canonical" rel="stylesheet" href="https://evil.example/x.css"/></svg>')
+        problems = self.check({"index.html": PAGE, "a.svg": svg})
+        self.assertFlags(problems, "the attribute name 'REL' has capital letters")
+        tag = REACT_TAG.replace("integrity=", "INTEGRITY=").replace("<script ", '<script xmlns="http://www.w3.org/1999/xhtml" ')
+        problems = self.check({"index.html": PAGE, "a.xhtml": tag})
+        self.assertFlags(problems, "the attribute name 'INTEGRITY' has capital letters")
+        # HTML is not case-sensitive.
+        upper = REACT_TAG.replace("integrity=", "INTEGRITY=").replace("src=", "SRC=")
+        self.assertEqual(self.check({"index.html": page(replace=(REACT_TAG, upper))}), [])
+        entity = '<!DOCTYPE svg [<!ENTITY u "https://evil.example/x.js">]><svg><script href="&u;"/></svg>'
+        self.assertFlags(self.check({"index.html": PAGE, "a.svg": entity}), "a.svg: declares its own entities")
+        # A self-closed script is ordinary XML.
+        local = '<svg xmlns="http://www.w3.org/2000/svg"><script href="app.js"/></svg>'
+        self.assertEqual(self.check({"index.html": PAGE, "a.svg": local}), [])
+
+    def test_code_kept_in_a_file_the_check_does_not_read_fails(self):
+        for tag, kind in (('<script src="/code.txt"></script>', "script"),
+                          ('<script src="data.json?v=2"></script>', "script"),
+                          ('<script src="LICENSE"></script>', "script"),
+                          ('<link rel="stylesheet" href="styles.txt">', "stylesheet")):
+            problems = self.check({"index.html": page(tag)})
+            self.assertFlags(problems, f"a {kind} is loaded from")
+        self.assertEqual(self.check({"index.html": page('<link rel="stylesheet" href="/site.css?v=3">'
+                                                         '<script src="app.mjs#x"></script>')}), [])
+
+    def test_no_jekyll_marker_fails(self):
+        self.write(".nojekyll", "")
+        self.assertFlags(self.check({"index.html": PAGE}), ".nojekyll: with this file GitHub Pages publishes")
 
     def test_base_element_fails(self):
         problems = self.check({"index.html": page(replace=("<html><head>", '<html><head><base href="/lib/">'))})
@@ -365,6 +425,9 @@ class WhatAPageMayContain(SiteCase):
         data = {"index.html": PAGE, "data.json": '{"u": "https://cdn.example.org/x.js"}',
                 "site.webmanifest": "{}", "CNAME": "example.org", "logo.png": b"\x89PNG"}
         self.assertEqual(self.check(data), [])
+        # A name that only begins like a data file's is read as what it is.
+        self.assertFlags(self.check({"index.html": PAGE, "LICENSE.js": 's.src = "https://cdn.example/x";'}),
+                         "LICENSE.js:1: address of another host")
         (problem,) = self.check({"index.html": PAGE, "app.wasm": b"\0asm"})
         self.assertEqual(problem, "app.wasm: a kind of file the check does not know how to read")
 
@@ -414,7 +477,11 @@ class NpmPackages(SiteCase):
             problems = self.check({"index.html": page(replace=(REACT_TAG, tag))})
             self.assertFlags(problems, "cannot carry an integrity attribute")
         self.assertEqual(self.check({"index.html": page(replace=(REACT_TAG, "<svg/>" + REACT_TAG))}), [])
-        for rel in ("stylesheet", "preload", "modulepreload"):
+        for tag in (f'<link rel="stylesheet icon" href="{REACT_URL}" {attrs}>',
+                    f'<link rel="STYLESHEET icon" href="{REACT_URL}" {attrs}>'):
+            problems = self.check({"index.html": page(replace=(REACT_TAG, tag))})
+            self.assertFlags(problems, "cannot carry an integrity attribute")
+        for rel in ("stylesheet", "preload", "modulepreload", "STYLESHEET"):
             tag = f'<link rel="{rel}" href="{REACT_URL}" {attrs}>'
             self.assertEqual(self.check({"index.html": page(replace=(REACT_TAG, tag))}), [], tag)
 
@@ -442,6 +509,10 @@ class NpmPackages(SiteCase):
         weak = REACT_TAG.replace(sri(REACT_FILE), "md5-AAAA")
         (problem,) = self.check({"index.html": page(replace=(REACT_TAG, weak))}, installed=good)
         self.assertIn("unsupported integrity value 'md5-AAAA'", problem)
+        for value in ("sha384-", sri(REACT_FILE)[:20], "&nbsp;" + sri(REACT_FILE)):
+            tag = REACT_TAG.replace(sri(REACT_FILE), value)
+            problems = self.check({"index.html": page(replace=(REACT_TAG, tag))}, installed=good)
+            self.assertEqual(len(problems), 1, (value, problems))
 
     def test_file_the_installed_package_does_not_contain_fails(self):
         empty = self.install({"react/package.json": b"{}"})
