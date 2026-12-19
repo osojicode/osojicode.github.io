@@ -15,11 +15,13 @@ name: License Scan
 #
 # The `license-scan` job does two things on every run:
 #
-# 1. It reads every page, script and stylesheet of the site and fails if one
-#    loads something that is not written down, loads an npm package at a
-#    version other than the pinned one, loads an npm file without an
-#    integrity value that matches the file in the pinned package, or if
-#    something written down is no longer loaded (site_inventory.py).
+# 1. It reads every page, script and stylesheet of the site and finds every
+#    address of another host written in them. It fails if one is neither a
+#    plain hyperlink nor written down, if an npm file is loaded at a version
+#    other than the pinned one or without an integrity value that matches
+#    the file in the pinned package, or if something written down is no
+#    longer loaded (site_inventory.py). It reads addresses written out in
+#    the files; it cannot see one a script assembles while the page runs.
 # 2. It installs the pinned npm packages, reads the license each one
 #    declares, and checks those and the fonts against the allow list. This
 #    step uses the scanner from the osoji repository at a pinned commit.
@@ -43,7 +45,7 @@ permissions:
 env:
   # The osoji commit whose scripts/license_scan.py does the license check.
   SCANNER_REPOSITORY: osojicode/osoji
-  SCANNER_REF: e767bf7f86f429f4be331a1c6e6330ed82df487c
+  SCANNER_REF: 546f320fb14f36c0afc69771b1fec8ff050bdaa5
 
 jobs:
   license-scan:
@@ -62,7 +64,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
         with:
-          python-version: "3.11"
+          python-version: "3.12"
       - name: Test the inventory check
         run: python -B -m unittest discover -s .github/license-scan
       # `npm ci` installs exactly what package-lock.json pins, verifies each
@@ -75,11 +77,14 @@ jobs:
           mkdir -p .scan/npm .scan/in
           cp .github/license-scan/package.json .github/license-scan/package-lock.json .scan/npm/
           (cd .scan/npm && npm ci --ignore-scripts --no-audit --no-fund)
-      # Fails when a page loads something the inventory does not list, when
-      # an integrity value does not match the installed package's file, or
-      # when the inventory lists something no page loads.
+      # Fails when the site's files name another host for anything the
+      # inventory does not list, when an integrity value does not match the
+      # installed package's file, or when the inventory lists something no
+      # page loads.
       - name: Compare the pages with the inventory
-        run: python -B .github/license-scan/site_inventory.py check --installed .scan/npm
+        run: |
+          python -B .github/license-scan/site_inventory.py check \
+            --installed .scan/npm --require-installed
       - name: Collect license metadata from the pinned npm packages
         run: |
           set -euo pipefail

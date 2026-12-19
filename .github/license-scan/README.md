@@ -3,7 +3,7 @@
 The site has no build step. What it takes from other people is what its pages
 load from other hosts. This directory is the written record of that material,
 and the `License Scan` workflow (`.github/workflows/license-scan.yml`) checks
-on every pull request and every push that
+on every pull request to `main`, on every push to `main` and weekly that
 
 - the record matches what the pages actually load,
 - each npm file a page loads carries an `integrity` value that matches the
@@ -50,10 +50,19 @@ with the license read from the family's directory in
 **A third-party file copied into the repository.** Add a `[[vendored]]` entry
 to `third-party.toml`.
 
-**Anything else from another host** (an image, a frame, a script from a host
-other than the two npm CDNs) fails the check: the scan has no way to learn its
-license. Load it from an npm CDN, or copy it into the repository and list it
-under `[[vendored]]`.
+**Anything else from another host.** The check finds every address of another
+host written anywhere in a page, script or stylesheet. A plain hyperlink (an
+`a` element, a `form` action, a `canonical` link) is fine. Any other address
+fails: an image, a frame, a script from a host other than the two npm CDNs, an
+address in a script or in the text of a page. The scan has no way to learn the
+license of what is behind it. Load the material from an npm CDN, or copy it
+into the repository and list it under `[[vendored]]`. If the address brings in
+no third-party material (the site's own API, an address shown as text), add an
+`[[acknowledged]]` entry to `third-party.toml` with the reason. An address
+that a `script`, `link`, image or frame element loads cannot be acknowledged.
+
+**A new kind of file.** A tracked file of a kind the check does not know how to
+read fails, as does a font file that is not listed under `[[vendored]]`.
 
 ## Running the check locally
 
@@ -69,7 +78,14 @@ values with the package files, as the workflow does, install the lock first
 
 ## What the check cannot see
 
-It reads addresses written out in the site's files. An address a script
-assembles while the page runs is not seen. Fonts are served by Google at
-whatever version is current, so the font entries record a license and no
-version.
+- It reads addresses written out in the site's files. An address a script
+  assembles while the page runs is not seen.
+- Third-party code, text or images copied into the site's own files are found
+  only when the file carries a license or copyright notice. A copied file with
+  no notice, or an image, looks like the site's own work.
+- Data files (`.json`, `.txt`, images) are not read.
+- Fonts are served by Google at whatever version is current, so the font
+  entries record a license and no version.
+- GitHub Pages leaves dot directories unpublished only while the site is built
+  by its default (Jekyll) build. A `.nojekyll` file or a build of your own
+  changes that.

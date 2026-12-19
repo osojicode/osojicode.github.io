@@ -2,9 +2,9 @@
 #
 # The npm packages the pages load from CDNs are listed in package.json and
 # pinned, with everything they depend on, in package-lock.json. This file
-# lists the rest. site_inventory.py fails the License Scan workflow when a
-# page loads something that is in neither place, or when an entry here is no
-# longer loaded by any page.
+# lists the rest. site_inventory.py fails the License Scan workflow when an
+# address of another host appears in the site's files and is in neither
+# place, or when a font listed here is no longer loaded by any page.
 #
 # Each license below was read at the address given in `source`, on the date
 # given in `read`. Read it again before changing an entry.
@@ -42,5 +42,18 @@ read = "2026-12-19"
 #   license = "<SPDX expression>"
 #   source  = "<where the license was read>"
 #   read    = "<date>"
+#
+# There are none.
+
+# An address of another host that appears in a script, a stylesheet or the
+# text of a page, and that a person has checked brings in no third-party
+# material (the site's own API, say), is acknowledged like this. So is one
+# of the site's own files that carries a notice, or is of a kind the check
+# does not read. An address that a script, link, image or frame element
+# loads cannot be acknowledged.
+#
+#   [[acknowledged]]
+#   address = "<the address, as written>"      # or: path = "<file>"
+#   reason  = "<what it is and why it is not third-party material>"
 #
 # There are none.

@@ -7,26 +7,32 @@ from Google Fonts. This script keeps a written inventory of that material in
 step with the pages, so that a license scan of the inventory is a license
 scan of the site.
 
-``check`` reads every tracked HTML, JavaScript and CSS file, finds each
-resource loaded from another host, and fails when
+``check`` reads every tracked file of the site and finds every address of
+another host that appears anywhere in a page, script or stylesheet. It does
+not try to recognise each way a browser can be told to load something.
+Instead, every such address has to be accounted for:
 
-- a resource is not in the inventory (``package.json`` for npm packages,
-  ``third-party.toml`` for fonts and for third-party files kept in the repo),
-- an npm CDN address does not name an exact version, or names a version other
-  than the one pinned in ``package.json`` and ``package-lock.json``,
-- an npm CDN file is loaded without an ``integrity`` attribute, or with one
-  that does not match the file in the pinned package (so a browser runs only
-  the files of the packages whose licenses were scanned),
-- the inventory lists something no page loads,
-- a tracked code file carries a license or copyright banner and is not listed
-  as third-party material.
+- a plain hyperlink (an ``a`` element and the like) loads nothing and passes;
+- a ``script`` or ``link`` element may load a file of an npm package that
+  ``package.json`` and ``package-lock.json`` pin at that exact version, with
+  an ``integrity`` value that matches the file in the pinned package, so a
+  browser runs only the files of the packages whose licenses were scanned;
+- a Google Fonts address may name families listed in ``third-party.toml``;
+- anything else fails, unless ``third-party.toml`` acknowledges that address
+  with a reason.
+
+It also fails when the inventory lists something no page loads, when a
+tracked file carries a license or copyright notice and is not listed as
+third-party material, when a font file is tracked and not listed, and when a
+tracked file is of a type it does not know how to read.
 
 ``collect`` writes the fonts and the listed third-party files in the format
 the dependency license scanner reads, so their licenses are checked against
 the same allow list as the npm packages.
 
-What it cannot see: an address assembled while the page runs. It reads
-addresses written out in the files.
+What it cannot see: an address a script assembles while the page runs, and
+third-party text, code or images copied into the site's own files without a
+notice. It reads addresses and notices written out in the files.
 
 Standard library only. Python 3.11 or later.
 """
@@ -36,21 +42,31 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import html
 import json
 import platform
 import re
 import subprocess
 import sys
 import tomllib
+from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Iterable, NamedTuple
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-HTML_SUFFIXES = (".html", ".htm")
+# How each kind of tracked file is read. A file of any other kind fails the
+# check until it is added here or acknowledged in third-party.toml.
+PAGE_SUFFIXES = (".html", ".htm", ".xhtml", ".svg", ".xml", ".md", ".markdown")
 SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs")
 STYLE_SUFFIXES = (".css",)
-SCANNED_SUFFIXES = HTML_SUFFIXES + SCRIPT_SUFFIXES + STYLE_SUFFIXES + (".svg",)
+FONT_SUFFIXES = (".woff", ".woff2", ".ttf", ".otf", ".eot")
+# Data and images: nothing a browser executes, and no addresses it follows.
+DATA_SUFFIXES = (
+    ".json", ".webmanifest", ".txt", ".csv",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".pdf",
+)
+DATA_NAMES = ("CNAME", "LICENSE")
 
 # A link element with one of these relations points at another page or only
 # opens a connection; it loads nothing into this one.
@@ -60,8 +76,13 @@ _NAVIGATION_RELS = frozenset({
     "preconnect", "prev", "search", "tag",
 })
 
-# Attributes that load a resource, by element. ``a`` and ``area`` are links
-# to other pages and are deliberately absent.
+# The link relations for which a browser checks an integrity attribute.
+_INTEGRITY_RELS = frozenset({"stylesheet", "preload", "modulepreload"})
+
+# Attributes that only point at another page.
+_HYPERLINK_ATTRS = {"a": ("href",), "area": ("href",), "form": ("action",)}
+
+# Attributes that load a resource, by element.
 _LOADING_ATTRS: dict[str, tuple[str, ...]] = {
     "script": ("src", "href", "xlink:href"),
     "img": ("src", "srcset"),
@@ -79,46 +100,38 @@ _LOADING_ATTRS: dict[str, tuple[str, ...]] = {
     "feimage": ("href", "xlink:href"),
 }
 
-# File types that are code, styles or fonts. An address ending in one of
-# these, written as a string in a script, is treated as something the script
-# loads.
-_LOADABLE_SUFFIXES = (
-    ".js", ".mjs", ".cjs", ".css", ".wasm",
-    ".woff", ".woff2", ".ttf", ".otf", ".eot",
-)
-
-_EXTERNAL_RE = re.compile(r"^(?:https?:)?//", re.IGNORECASE)
 _EXACT_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$")
 
-_URL = r"((?:https?:)?//[^\s'\"`)<>]+)"
-_JS_IMPORT_RES = (
-    re.compile(r"\bimport\s*(?:[\w*${}\s,]+?\bfrom\s*)?['\"`]" + _URL),
-    re.compile(r"\bimport\s*\(\s*['\"`]" + _URL),
-    re.compile(r"\bimportScripts\s*\(\s*['\"`]" + _URL),
-    re.compile(r"\bnew\s+(?:Shared)?Worker\s*\(\s*['\"`]" + _URL),
-)
-_JS_STRING_URL_RE = re.compile(r"['\"`]" + _URL + r"['\"`]")
-_CSS_URL_RES = (
-    re.compile(r"@import\s+(?:url\(\s*)?['\"]?" + _URL, re.IGNORECASE),
-    re.compile(r"\burl\(\s*['\"]?" + _URL, re.IGNORECASE),
-)
+# An address of another host, wherever it is written. Backslashes are turned
+# into slashes before these run, as a browser does.
+_SCHEME_ADDRESS_RE = re.compile(r"(?i)\bhttps?:/*[^\s\"'`<>)]+")
+_RELATIVE_ADDRESS_RE = re.compile(r"(?<=[\"'`(=])//[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+[^\s\"'`<>)]*")
+_MARKDOWN_LINK_RE = re.compile(r"(?<!!)\[[^\]\n]*\]\(\s*<?((?:https?:)?//[^\s)>]+)")
+_CONTROL_RE = re.compile(r"[\x00-\x20]+")
+
+# Identifiers that look like addresses and are never fetched.
+_NAMESPACE_PREFIX = "http://www.w3.org/"
 
 # A comment that marks a file as someone's licensed work.
 _BANNER_RE = re.compile(
-    r"@license\b|@preserve\b|\bcopyright\s*(?:\(c\)|©|&copy;|\d{4})|\bSPDX-License-Identifier\b",
+    r"/\*!|@license\b|@preserve\b|\bSPDX-License-Identifier\b"
+    r"|\bcopyright\s*(?:\(c\)|©|&copy;|\d{4})|\(c\)\s*\d{4}|©\s*\d{4}"
+    r"|\blicen[cs]ed\s+under\b|\breleased\s+under\b|\blicen[cs]e\s*:"
+    r"|\b(?:MIT|BSD|Apache|ISC|GPL|LGPL|MPL|OFL|CC[- ]BY)[\w .-]{0,12}\s+licen[cs]e\b",
     re.IGNORECASE,
 )
 
 
 class Reference(NamedTuple):
-    """One external resource a file loads."""
+    """One address of another host that a file contains."""
 
     url: str
     path: str
     line: int
-    # Set for a script or link element: its integrity attribute ("" when the
-    # element has none) and whether it has a crossorigin attribute. None for
-    # an address found anywhere else, where a browser checks nothing.
+    # Set for a script or link element where a browser enforces integrity:
+    # the attribute's value ("" when the element has none) and whether the
+    # element has a crossorigin attribute. None for an address found anywhere
+    # else, where a browser checks nothing.
     integrity: str | None = None
     crossorigin: bool = False
 
@@ -128,44 +141,52 @@ class Reference(NamedTuple):
 
 
 # ---------------------------------------------------------------------------
-# Finding what the files load
+# Reading addresses the way a browser does
 # ---------------------------------------------------------------------------
 
 
-def is_external(url: str) -> bool:
-    return bool(_EXTERNAL_RE.match(url.strip()))
+def normalize_address(value: str) -> str | None:
+    """Return the address as ``scheme://rest`` if it names another host.
+
+    A browser drops tabs and line breaks inside an address, reads a backslash
+    as a slash, ignores the case of the scheme, and treats ``https:host`` and
+    ``https:/host`` like ``https://host``. Returns None for an address on
+    this site (a path) or of another kind (``data:``, ``mailto:``).
+    """
+    cleaned = _CONTROL_RE.sub("", value).replace("\\", "/")
+    match = re.match(r"(?i)(https?):/*(.*)", cleaned)
+    if match:
+        return f"{match.group(1).lower()}://{match.group(2)}"
+    if cleaned.startswith("//"):
+        return "https://" + cleaned.lstrip("/")
+    return None
+
+
+def is_external(value: str) -> bool:
+    return normalize_address(value) is not None
 
 
 def _line_of(text: str, offset: int) -> int:
     return text.count("\n", 0, offset) + 1
 
 
-def script_references(text: str, path: str, first_line: int = 1) -> list[Reference]:
-    """External addresses a script loads, as far as the text shows them."""
-    found: dict[tuple[str, int], Reference] = {}
-
-    def add(url: str, offset: int) -> None:
-        line = first_line + _line_of(text, offset) - 1
-        found[(url, line)] = Reference(url, path, line)
-
-    for pattern in _JS_IMPORT_RES:
-        for match in pattern.finditer(text):
-            add(match.group(1), match.start(1))
-    for match in _JS_STRING_URL_RE.finditer(text):
-        url = match.group(1)
-        if urlsplit(url).path.lower().endswith(_LOADABLE_SUFFIXES):
-            add(url, match.start(1))
-    return sorted(found.values(), key=lambda r: (r.line, r.url))
-
-
-def style_references(text: str, path: str, first_line: int = 1) -> list[Reference]:
-    """External addresses a stylesheet loads."""
-    found: dict[tuple[str, int], Reference] = {}
-    for pattern in _CSS_URL_RES:
-        for match in pattern.finditer(text):
-            line = first_line + _line_of(text, match.start(1)) - 1
-            found[(match.group(1), line)] = Reference(match.group(1), path, line)
-    return sorted(found.values(), key=lambda r: (r.line, r.url))
+def mentions(text: str, path: str, first_line: int = 1, *, unescape: bool = False) -> list[Reference]:
+    """Every address of another host written anywhere in ``text``."""
+    flattened = text.replace("\\", "/")
+    found: list[Reference] = []
+    taken: list[tuple[int, int]] = []
+    for pattern in (_SCHEME_ADDRESS_RE, _RELATIVE_ADDRESS_RE):
+        for match in pattern.finditer(flattened):
+            if any(start <= match.start() < end for start, end in taken):
+                continue
+            taken.append(match.span())
+            raw = match.group(0)
+            if unescape:
+                raw = html.unescape(raw)
+            raw = raw.rstrip(".,;:!?")
+            if normalize_address(raw):
+                found.append(Reference(raw, path, first_line + _line_of(text, match.start()) - 1))
+    return sorted(found, key=lambda r: (r.line, r.url))
 
 
 def _srcset_urls(value: str) -> list[str]:
@@ -173,75 +194,142 @@ def _srcset_urls(value: str) -> list[str]:
 
 
 class _PageParser(HTMLParser):
-    """Collects what an HTML or SVG document loads from other hosts."""
+    """Sorts the addresses in an HTML or SVG document by what they do."""
 
     def __init__(self, path: str):
         super().__init__(convert_charrefs=True)
         self.path = path
-        self.references: list[Reference] = []
-        self.inline: list[tuple[str, str, int]] = []  # (kind, text, first line)
+        self.loads: list[Reference] = []      # element attributes that load something
+        self.other: list[Reference] = []      # addresses in code, styles and other attributes
+        self.hyperlinks: list[str] = []       # addresses that only point somewhere
+        self.notices: list[str] = []          # inline code and comments, for the banner check
+        self.problems: list[str] = []
         self._inside: str | None = None
         self._buffer: list[str] = []
         self._start_line = 1
+        self._svg_depth = 0
 
-    def _add(self, url: str | None, values: dict[str, str] | None = None) -> None:
-        if url and is_external(url):
-            integrity = None if values is None else values.get("integrity", "").strip()
-            self.references.append(Reference(
-                url.strip(), self.path, self.getpos()[0], integrity,
-                values is not None and "crossorigin" in values))
+    def _line(self) -> int:
+        return self.getpos()[0]
+
+    def _load(self, url: str, values: dict[str, str] | None) -> None:
+        integrity = None if values is None else values.get("integrity", "").strip()
+        self.loads.append(Reference(
+            url.strip(), self.path, self._line(), integrity,
+            values is not None and "crossorigin" in values))
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        values = {name.lower(): (value or "") for name, value in attrs}
-        if tag == "link":
+        # A browser uses the first occurrence of a repeated attribute.
+        values: dict[str, str] = {}
+        for name, value in attrs:
+            values.setdefault(name.lower(), value or "")
+        if tag == "svg":
+            self._svg_depth += 1
+        if tag == "base" and values.get("href"):
+            self.problems.append(
+                f"{self.path}:{self._line()}: a base element changes where every relative "
+                "address on the page loads from; the check cannot follow that")
+
+        handled: set[str] = set()
+        if tag == "link" and "href" in values:
+            handled.add("href")
             rels = set(values.get("rel", "").lower().split())
-            if not rels or not rels <= _NAVIGATION_RELS:
-                self._add(values.get("href"), values)
-                for url in _srcset_urls(values.get("imagesrcset", "")):
-                    self._add(url)
+            if is_external(values["href"]):
+                if rels and rels <= _NAVIGATION_RELS:
+                    self.hyperlinks.append(values["href"])
+                else:
+                    # A browser checks integrity for these relations only.
+                    checked = bool(rels) and rels <= _INTEGRITY_RELS
+                    self._load(values["href"], values if checked else None)
+        for name in _HYPERLINK_ATTRS.get(tag, ()):
+            if name in values:
+                handled.add(name)
+                if is_external(values[name]):
+                    self.hyperlinks.append(values[name])
         for name in _LOADING_ATTRS.get(tag, ()):
-            value = values.get(name)
-            if not value:
+            if name not in values:
                 continue
-            for url in (_srcset_urls(value) if name == "srcset" else [value]):
-                self._add(url, values if tag == "script" else None)
-        if "style" in values:
-            line = self.getpos()[0]
-            self.references += style_references(values["style"], self.path, line)
+            handled.add(name)
+            # A browser checks integrity for an HTML script's src, nothing else here.
+            checked = tag == "script" and name == "src" and not self._svg_depth
+            for url in (_srcset_urls(values[name]) if name == "srcset" else [values[name]]):
+                if is_external(url):
+                    self._load(url, values if checked else None)
+
+        # Every other attribute: an event handler, a style, an srcset on a
+        # link, a data attribute a script reads. Any address in it counts.
+        for name, value in values.items():
+            if name in handled or name in ("integrity", "crossorigin"):
+                continue
+            if name == "xmlns" or name.startswith("xmlns:"):
+                self.hyperlinks.append(value)  # a namespace name, never fetched
+                continue
+            if is_external(value):
+                self.other.append(Reference(value.strip(), self.path, self._line()))
+            else:
+                self.other += mentions(value, self.path, self._line())
+
         if tag in ("script", "style"):
             self._inside = tag
             self._buffer = []
-            self._start_line = self.getpos()[0]
+            self._start_line = self._line()
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.handle_starttag(tag, attrs)
         if tag in ("script", "style"):
             self._inside = None
+        if tag == "svg" and self._svg_depth:
+            self._svg_depth -= 1
 
     def handle_data(self, data: str) -> None:
         if self._inside:
             self._buffer.append(data)
 
+    def handle_comment(self, data: str) -> None:
+        self.notices.append(data)
+
     def handle_endtag(self, tag: str) -> None:
+        if tag == "svg" and self._svg_depth:
+            self._svg_depth -= 1
         if tag == self._inside:
-            self.inline.append((tag, "".join(self._buffer), self._start_line))
+            body = "".join(self._buffer)
+            self.notices.append(body)
+            self.other += mentions(body, self.path, self._start_line)
             self._inside = None
             self._buffer = []
 
 
-def page_references(text: str, path: str) -> tuple[list[Reference], list[tuple[str, str, int]]]:
-    """External resources of an HTML or SVG document, and its inline code."""
+def page_references(text: str, path: str) -> tuple[list[Reference], list[str], list[str]]:
+    """Addresses of an HTML or SVG document that need accounting for.
+
+    Returns ``(references, notices, problems)``. The document is read twice.
+    The parser sorts what it understands: hyperlinks are dropped, element
+    loads keep their integrity details. Then every address in the raw text
+    that the parser did not account for is added, so an address the parser
+    read differently from a browser, or did not read at all, still counts.
+    """
     parser = _PageParser(path)
     parser.feed(text)
     parser.close()
-    references = list(parser.references)
-    for kind, body, first_line in parser.inline:
-        if kind == "script":
-            references += script_references(body, path, first_line)
+
+    seen: Counter[str] = Counter()
+    for url in parser.hyperlinks:
+        seen[normalize_address(url) or url] += 1
+    for reference in parser.loads + parser.other:
+        seen[normalize_address(reference.url) or reference.url] += 1
+    if path.lower().endswith((".md", ".markdown")):
+        for match in _MARKDOWN_LINK_RE.finditer(text):
+            seen[normalize_address(match.group(1)) or match.group(1)] += 1
+
+    references = parser.loads + parser.other
+    for mention in mentions(text, path, unescape=True):
+        key = normalize_address(mention.url) or mention.url
+        if seen[key] > 0:
+            seen[key] -= 1
         else:
-            references += style_references(body, path, first_line)
-    unique = {(r.url, r.line): r for r in references}
-    return sorted(unique.values(), key=lambda r: (r.line, r.url)), parser.inline
+            references.append(mention)
+    return (sorted(set(references), key=lambda r: (r.line, r.url)), parser.notices,
+            parser.problems)
 
 
 def tracked_files(root: Path) -> list[str]:
@@ -264,28 +352,43 @@ def tracked_files(root: Path) -> list[str]:
     )
 
 
-def scan_site(root: Path, paths: Iterable[str] | None = None) -> tuple[list[Reference], list[str]]:
-    """All external references of the site, and the files that carry a banner."""
-    references: list[Reference] = []
-    banners: list[str] = []
+class SiteScan(NamedTuple):
+    references: list[Reference]
+    noticed: list[str]       # files that carry a license or copyright notice
+    fonts: list[str]         # font files kept in the repository
+    unread: list[str]        # files of a kind the check does not know
+    problems: list[str]
+
+
+def scan_site(root: Path, paths: Iterable[str] | None = None) -> SiteScan:
+    """Read every file of the site."""
+    scan = SiteScan([], [], [], [], [])
     for path in (tracked_files(root) if paths is None else sorted(paths)):
         suffix = Path(path).suffix.lower()
-        if suffix not in SCANNED_SUFFIXES:
+        if suffix in FONT_SUFFIXES:
+            scan.fonts.append(path)
             continue
-        text = (root / path).read_text(encoding="utf-8", errors="replace")
-        if suffix in HTML_SUFFIXES or suffix == ".svg":
-            found, inline = page_references(text, path)
-            references += found
-            if any(_BANNER_RE.search(body) for _, body, _ in inline):
-                banners.append(path)
+        if suffix in DATA_SUFFIXES or Path(path).name in DATA_NAMES:
+            continue
+        if suffix not in PAGE_SUFFIXES + SCRIPT_SUFFIXES + STYLE_SUFFIXES:
+            scan.unread.append(path)
+            continue
+        try:
+            text = (root / path).read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            scan.problems.append(f"{path}: is not UTF-8 text, so it cannot be read")
+            continue
+        if suffix in PAGE_SUFFIXES:
+            references, notices, problems = page_references(text, path)
+            scan.references.extend(references)
+            scan.problems.extend(problems)
+            if any(_BANNER_RE.search(notice) for notice in notices):
+                scan.noticed.append(path)
         else:
-            if suffix in SCRIPT_SUFFIXES:
-                references += script_references(text, path)
-            else:
-                references += style_references(text, path)
+            scan.references.extend(mentions(text, path))
             if _BANNER_RE.search(text):
-                banners.append(path)
-    return references, banners
+                scan.noticed.append(path)
+    return scan
 
 
 # ---------------------------------------------------------------------------
@@ -317,8 +420,15 @@ def _split_npm_spec(path: str) -> tuple[str, str | None, str]:
 
 def resolve_reference(url: str) -> list[Resolved]:
     """What an external address is: npm packages, font families, or unknown."""
-    parts = urlsplit(url if not url.startswith("//") else "https:" + url)
-    host = (parts.hostname or "").lower()
+    normalized = normalize_address(url)
+    if normalized is None:
+        return [Resolved("unknown", url, None, None)]
+    parts = urlsplit(normalized)
+    # An address with a user name or a port is not one of the plain forms
+    # below, whatever host name appears in it.
+    if "@" in parts.netloc or ":" in parts.netloc:
+        return [Resolved("unknown", url, None, None)]
+    host = parts.netloc.lower()
     path = unquote(parts.path)
 
     npm_path = None
@@ -360,11 +470,13 @@ def resolve_reference(url: str) -> list[Resolved]:
 
 class Inventory:
     def __init__(self, dependencies: dict[str, str], locked: dict[str, str],
-                 fonts: list[dict[str, Any]], vendored: list[dict[str, Any]]):
+                 fonts: list[dict[str, Any]], vendored: list[dict[str, Any]],
+                 acknowledged: list[dict[str, Any]] | None = None):
         self.dependencies = dependencies
         self.locked = locked
         self.fonts = fonts
         self.vendored = vendored
+        self.acknowledged = acknowledged or []
 
     @classmethod
     def load(cls, directory: Path) -> "Inventory":
@@ -384,6 +496,7 @@ class Inventory:
             locked,
             list(other.get("fonts") or []),
             list(other.get("vendored") or []),
+            list(other.get("acknowledged") or []),
         )
 
     def validate(self) -> list[str]:
@@ -404,6 +517,11 @@ class Inventory:
             missing = {"path", "name", "version", "license", "source", "read"} - set(item)
             if missing:
                 problems.append(f"third-party.toml: vendored entry {index + 1} lacks {sorted(missing)}")
+        for index, item in enumerate(self.acknowledged):
+            if not str(item.get("reason", "")).strip() or len({"address", "path"} & set(item)) != 1:
+                problems.append(
+                    f"third-party.toml: acknowledged entry {index + 1} needs a reason and "
+                    "exactly one of 'address' or 'path'")
         return problems
 
 
@@ -421,7 +539,7 @@ def integrity_problem(reference: Reference, resolved: Resolved,
     """
     label = f"{resolved.name}@{resolved.version}"
     if reference.integrity is None:
-        return (f"{label} is loaded from code or from an element that cannot carry an "
+        return (f"{label} appears in code or in an element that cannot carry an "
                 "integrity attribute: load it with a script or link element")
     tokens = reference.integrity.split()
     if not tokens:
@@ -455,14 +573,22 @@ def check(root: Path, inventory: Inventory, paths: Iterable[str] | None = None,
     it, only their presence is.
     """
     problems = inventory.validate()
-    references, banners = scan_site(root, paths)
+    scan = scan_site(root, paths)
+    problems += scan.problems
 
     font_names = {str(f.get("family", "")).lower() for f in inventory.fonts}
+    known_addresses = {
+        normalize_address(str(item["address"])) or str(item["address"])
+        for item in inventory.acknowledged if "address" in item
+    }
+    known_paths = {str(item["path"]) for item in inventory.acknowledged if "path" in item}
     used_packages: set[str] = set()
     used_fonts: set[str] = set()
+    used_acknowledged: set[str] = set()
     summary: list[str] = []
 
-    for reference in references:
+    for reference in scan.references:
+        normalized = normalize_address(reference.url) or reference.url
         for resolved in resolve_reference(reference.url):
             if resolved.kind == "npm":
                 label = f"{resolved.name}@{resolved.version}" if resolved.version else resolved.name
@@ -493,11 +619,16 @@ def check(root: Path, inventory: Inventory, paths: Iterable[str] | None = None,
                 else:
                     used_fonts.add(resolved.name.lower())
                     summary.append(f"{reference.where}: font {resolved.name}")
+            elif reference.integrity is None and normalized.startswith(_NAMESPACE_PREFIX):
+                continue  # a namespace name in a stylesheet or script, never fetched
+            elif reference.integrity is None and normalized in known_addresses:
+                used_acknowledged.add(normalized)
+                summary.append(f"{reference.where}: acknowledged address {reference.url}")
             else:
                 reason = f" ({resolved.problem})" if resolved.problem else ""
                 problems.append(
-                    f"{reference.where}: external resource is not in the inventory{reason}: "
-                    f"{reference.url}")
+                    f"{reference.where}: address of another host is not in the inventory"
+                    f"{reason}: {reference.url}")
 
     for name in sorted(set(inventory.dependencies) - used_packages):
         problems.append(f"package.json lists {name}, which no page loads")
@@ -506,14 +637,37 @@ def check(root: Path, inventory: Inventory, paths: Iterable[str] | None = None,
             problems.append(f"third-party.toml lists font {font.get('family')!r}, which no page loads")
 
     listed = {str(item.get("path")) for item in inventory.vendored}
-    for path in banners:
-        if path not in listed:
+    for path in scan.noticed:
+        if path in listed:
+            continue
+        if path in known_paths:
+            used_acknowledged.add(path)
+        else:
             problems.append(
                 f"{path}: carries a license or copyright notice and is not listed under "
                 "[[vendored]] in third-party.toml")
+    for path in scan.fonts:
+        if path not in listed:
+            problems.append(f"{path}: a font file that is not listed under [[vendored]] in third-party.toml")
+    for path in scan.unread:
+        if path in listed:
+            continue
+        if path in known_paths:
+            used_acknowledged.add(path)
+        else:
+            problems.append(f"{path}: a kind of file the check does not know how to read")
     tracked = set(tracked_files(root)) if paths is None else set(paths)
     for path in sorted(listed - tracked):
         problems.append(f"third-party.toml lists {path}, which is not a file of the site")
+    for item in inventory.acknowledged:
+        if "address" in item:
+            key = normalize_address(str(item["address"])) or str(item["address"])
+        else:
+            key = str(item.get("path"))
+        if key not in used_acknowledged:
+            problems.append(
+                f"third-party.toml acknowledges {item.get('address') or item.get('path')}, "
+                "which the check does not flag")
 
     # One line per distinct item, in a stable order.
     return sorted(set(problems)), sorted(set(summary))
@@ -550,7 +704,8 @@ def collection(inventory: Inventory, scope: str, title: str) -> dict[str, Any]:
         "ecosystem": "site",
         "lock": None,
         "exclude_lock": None,
-        "allow_empty": False,
+        # A site may load no fonts and keep no third-party files.
+        "allow_empty": True,
         "platform": platform.system(),
         "python": platform.python_version(),
         "packages": sorted(packages, key=lambda p: (p["name"].lower(), p["version"])),
@@ -565,14 +720,18 @@ def collection(inventory: Inventory, scope: str, title: str) -> dict[str, Any]:
 def cmd_check(args: argparse.Namespace) -> int:
     inventory = Inventory.load(Path(args.inventory))
     installed = Path(args.installed) if args.installed else None
+    if installed is None and args.require_installed:
+        print("::error::--installed was not given, so integrity values cannot be compared "
+              "with the package files")
+        return 1
     if installed is not None and not (installed / "node_modules").is_dir():
-        print(f"::error::{installed} has no node_modules directory", file=sys.stderr)
+        print(f"::error::{installed} has no node_modules directory")
         return 1
     problems, summary = check(Path(args.root), inventory, installed=installed)
     if installed is None:
         print("note: no --installed directory given; integrity values were not compared "
               "with the package files")
-    print(f"{len(summary)} external resources matched the inventory:")
+    print(f"{len(summary)} addresses of other hosts matched the inventory:")
     for line in summary:
         print(f"  {line}")
     for problem in problems:
@@ -604,6 +763,8 @@ def build_parser() -> argparse.ArgumentParser:
     check_cmd.add_argument("--installed",
                            help="directory the lock was installed into (contains node_modules); "
                                 "integrity attributes are checked against its files")
+    check_cmd.add_argument("--require-installed", action="store_true",
+                           help="fail when --installed is not given")
     check_cmd.set_defaults(func=cmd_check)
 
     collect = sub.add_parser("collect", help="write the fonts and vendored files for the license scanner")
