@@ -1,0 +1,11 @@
+{
+  "name": "osojicode-site-third-party",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The npm packages the site loads from CDNs, pinned so their licenses can be scanned. Nothing here is built or served.",
+  "dependencies": {
+    "d3": "7.9.2",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
+}

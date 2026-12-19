@@ -1,0 +1,43 @@
+# License policy for the third-party material this site loads.
+#
+# Read by the License Scan workflow (.github/workflows/license-scan.yml).
+#
+# An item passes when its declared license can be satisfied using only the
+# identifiers below: for "A OR B" one side is enough, for "A AND B" both are
+# needed. Anything else fails the scan, including a package that declares no
+# license or only a vague one. Fix a failure by removing the item, by adding
+# a license here after reading its terms, or, where an npm package's metadata
+# is only vague, by recording what its license file says under [overrides].
+
+allow = [
+    # Permissive: use, modify and redistribute with attribution.
+    "Apache-2.0",
+    "MIT",
+    "MIT-0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "0BSD",
+    "Zlib",
+    "BlueOak-1.0.0",
+    "Unlicense",
+    "CC0-1.0",
+    # Fonts. The SIL Open Font License lets anyone use a font, including on a
+    # website. Its conditions apply to the font files: they may not be sold
+    # on their own, and a modified font must stay under the same license and
+    # may not reuse a reserved name. The site does not modify the fonts or
+    # host their files; browsers load them from Google Fonts.
+    "OFL-1.1",
+]
+
+# Overrides record a license that a person read from a package's license
+# file because the package metadata does not name one precisely.
+#
+#   [overrides.<package-name>]
+#   version  = "<the version whose license file was read>"
+#   declared = "<the metadata statement that version makes, as the report shows it>"
+#   license  = "<SPDX expression>"
+#   reason   = "<what was read, and when>"
+#
+# An override is used only when the package's own metadata does not resolve
+# to a license, and only for that exact version and statement.
