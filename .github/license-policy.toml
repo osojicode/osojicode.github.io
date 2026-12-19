@@ -27,7 +27,6 @@ allow = [
     # on their own, and a modified font must stay under the same license and
     # may not reuse a reserved name. The site does not modify the fonts or
     # host their files; browsers load them from Google Fonts.
-    "OFL-1.1",
 ]
 
 # Overrides record a license that a person read from a package's license
