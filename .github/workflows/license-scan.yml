@@ -1,0 +1,156 @@
+name: License Scan
+
+# Checks the license of every piece of third-party material the site loads
+# against the allow list in .github/license-policy.toml.
+#
+# The site has no build step and no package manager. What it takes from
+# other people is what its pages load from other hosts: scripts from npm
+# CDNs and fonts from Google Fonts. Those are written down in
+# .github/license-scan/:
+#
+# - package.json and package-lock.json pin the npm packages the pages load,
+#   and everything those packages depend on;
+# - third-party.toml lists the fonts, and any third-party file kept in the
+#   repository.
+#
+# The `license-scan` job does two things on every run:
+#
+# 1. It reads every page, script and stylesheet of the site and fails if one
+#    loads something that is not written down, loads an npm package at a
+#    version other than the pinned one, or if something written down is no
+#    longer loaded (site_inventory.py).
+# 2. It installs the pinned npm packages, reads the license each one
+#    declares, and checks those and the fonts against the allow list. This
+#    step uses the scanner from the osoji repository at a pinned commit.
+#
+# `dependency-review` runs GitHub's dependency review action on pull
+# requests as a second opinion. It compares only what a pull request changes
+# in package-lock.json, and it does not fail when GitHub has no license on
+# record for a package, so it is not the gate.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Weekly. Everything the scan reads is pinned in this repository, so a
+    # scheduled run should find what the last push found; it is a backstop.
+    # GitHub pauses scheduled workflows in a repository with no activity for
+    # 60 days.
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The osoji commit whose scripts/license_scan.py does the license check.
+  SCANNER_REPOSITORY: osojicode/osoji
+  SCANNER_REF: 543ef0932c18f203010282743b89058ed808ae84
+
+jobs:
+  license-scan:
+    name: license-scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Fetch the license scanner
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ env.SCANNER_REPOSITORY }}
+          ref: ${{ env.SCANNER_REF }}
+          path: .scan/tool
+          sparse-checkout: scripts/license_scan.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.11"
+      - name: Test the inventory check
+        run: python -m unittest discover -s .github/license-scan
+      # Fails when a page loads something the inventory does not list, or the
+      # inventory lists something no page loads.
+      - name: Compare the pages with the inventory
+        run: python .github/license-scan/site_inventory.py check
+      # `npm ci` installs exactly what package-lock.json pins and fails if
+      # package.json and the lock disagree. --ignore-scripts: nothing from
+      # the packages is executed. Installed outside the site's files.
+      - name: Collect license metadata from the pinned npm packages
+        run: |
+          set -euo pipefail
+          mkdir -p .scan/npm .scan/in
+          cp .github/license-scan/package.json .github/license-scan/package-lock.json .scan/npm/
+          (cd .scan/npm && npm ci --ignore-scripts --no-audit --no-fund)
+          python .scan/tool/scripts/license_scan.py collect-npm --scope cdn \
+            --title "Libraries the pages load from npm CDNs (package-lock.json)" \
+            --lock .github/license-scan/package-lock.json \
+            --root .scan/npm --out .scan/in/cdn.json
+      - name: Collect the fonts and third-party files from the inventory
+        run: |
+          python .github/license-scan/site_inventory.py collect --scope other \
+            --title "Fonts and other third-party files (third-party.toml)" \
+            --out .scan/in/other.json
+      # The policy file is part of the change under review. Fetch the base
+      # branch's copy so the report can say what a pull request changes in it.
+      - name: Fetch the base branch's policy
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --quiet --no-tags --depth=1 origin "$BASE_REF"
+          git show FETCH_HEAD:.github/license-policy.toml > .scan/base-policy.toml 2>/dev/null || : > .scan/base-policy.toml
+      # Fails on a license that is not on the allow list, on a package whose
+      # license cannot be determined, on a lock pin that was not installed,
+      # and on a scope that produced no results. The report is written to the
+      # run summary either way.
+      - name: Check every item against the license policy
+        env:
+          LICENSE_SCAN_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          mkdir -p license-report
+          BASE_POLICY=()
+          if [ -f .scan/base-policy.toml ]; then BASE_POLICY=(--base-policy .scan/base-policy.toml); fi
+          python .scan/tool/scripts/license_scan.py report "${BASE_POLICY[@]}" \
+            --policy .github/license-policy.toml --inputs .scan/in \
+            --require-scope cdn --require-scope other \
+            --markdown license-report/license-report.md \
+            --json license-report/license-report.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        if: ${{ !cancelled() }}
+        with:
+          name: license-report
+          path: license-report/
+          if-no-files-found: ignore
+          retention-days: 90
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Fetch the license scanner
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ env.SCANNER_REPOSITORY }}
+          ref: ${{ env.SCANNER_REF }}
+          path: .scan/tool
+          sparse-checkout: scripts/license_scan.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.11"
+      # One allow list for both jobs: read it from the policy file.
+      # Assign first: a failure inside $(...) on an echo line would not fail
+      # the step, and the action would then run with no list at all.
+      - id: policy
+        run: |
+          set -euo pipefail
+          ALLOW="$(python .scan/tool/scripts/license_scan.py allow-list --policy .github/license-policy.toml)"
+          test -n "$ALLOW"
+          echo "allow=${ALLOW}" >> "$GITHUB_OUTPUT"
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
+        with:
+          allow-licenses: ${{ steps.policy.outputs.allow }}
+          comment-summary-in-pr: never

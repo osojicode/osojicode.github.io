@@ -1,0 +1,46 @@
+# Third-party material the site loads that is not an npm package.
+#
+# The npm packages the pages load from CDNs are listed in package.json and
+# pinned, with everything they depend on, in package-lock.json. This file
+# lists the rest. site_inventory.py fails the License Scan workflow when a
+# page loads something that is in neither place, or when an entry here is no
+# longer loaded by any page.
+#
+# Each license below was read at the address given in `source`, on the date
+# given in `read`. Read it again before changing an entry.
+
+# Fonts are loaded from Google Fonts by family name. Google serves whatever
+# version of a family is current, so no version is recorded.
+
+[[fonts]]
+family = "Cormorant Garamond"
+license = "OFL-1.1"
+copyright = "Copyright 2015 the Cormorant Project Authors (github.com/CatharsisFonts/Cormorant)"
+source = "https://github.com/google/fonts/blob/main/ofl/cormorantgaramond/OFL.txt"
+read = "2026-12-19"
+
+[[fonts]]
+family = "DM Sans"
+license = "OFL-1.1"
+copyright = "Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts)"
+source = "https://github.com/google/fonts/blob/main/ofl/dmsans/OFL.txt"
+read = "2026-12-19"
+
+[[fonts]]
+family = "DM Mono"
+license = "OFL-1.1"
+copyright = "Copyright 2020 The DM Mono Project Authors (https://www.github.com/googlefonts/dm-mono)"
+source = "https://github.com/google/fonts/blob/main/ofl/dmmono/OFL.txt"
+read = "2026-12-19"
+
+# Third-party files kept in this repository would be listed like this:
+#
+#   [[vendored]]
+#   path    = "<file, relative to the repository root>"
+#   name    = "<what it is>"
+#   version = "<its version>"
+#   license = "<SPDX expression>"
+#   source  = "<where the license was read>"
+#   read    = "<date>"
+#
+# There are none.
