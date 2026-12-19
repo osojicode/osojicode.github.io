@@ -11,6 +11,10 @@ on every pull request to `main`, on every push to `main` and weekly that
   files, and
 - every item's license is on the allow list in `.github/license-policy.toml`.
 
+`license-scan` is a required status check on `main`, and `main` takes changes
+only through pull requests: a change cannot be merged, and so cannot be
+published, while the check fails.
+
 | File | What it holds |
 |---|---|
 | `package.json` | The npm packages the pages load from a CDN, each at an exact version |

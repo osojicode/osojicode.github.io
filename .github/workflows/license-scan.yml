@@ -13,7 +13,8 @@ name: License Scan
 # - third-party.toml lists the fonts, and any third-party file kept in the
 #   repository.
 #
-# The `license-scan` job does two things on every run:
+# `license-scan` is a required status check on `main`: a pull request cannot
+# merge while it fails. The job does two things on every run:
 #
 # 1. It reads every page, script and stylesheet of the site and finds every
 #    address of another host written in them. It fails if one is neither a
