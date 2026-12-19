@@ -132,7 +132,8 @@ class Addresses(unittest.TestCase):
             ("https://cdn.example.org/late", 2),
             ("//api.example.org/data", 3),
             ("https://fonts.example/a.css", 4),
-            ("https:////json.example//x.js", 5),
+            ("https:////json.example//x.js", 5),   # backslashes read as slashes
+            ("https://json.example/x.js", 5),      # and as the script's own escapes
             ("https://docs.example/page", 6),
         ])
 
@@ -269,6 +270,19 @@ class WhatAPageMayContain(SiteCase):
             "css escape": "<style>@import '\\68ttps://evil.example/x.css';</style>",
             "css escape with space": "<style>@import '\\68 ttps://evil.example/x.css';</style>",
             "css spaced url": "<style>a{background:url( //evil.example/x.png )}</style>",
+            "js escaped letters": '<script>s.src = "\\h\\t\\tps:\\/\\/evil.example/x.js";</script>',
+            "js octal escape": '<script>s.src = "\\150ttps://evil.example/x.js";</script>',
+            "js escaped tab": '<script>s.src = "h\\ttps://evil.example/x.js".replace("x", "y");</script>',
+            "css escaped letter": "<style>@import 'h\\ttps://evil.example/x.css';</style>",
+            "template literal across lines": "<script>import(`https:\n//evil.example/x.js`)</script>",
+            "template literal split scheme": "<script>import(`ht\ntps://evil.example/x.js`)</script>",
+            "template literal split slashes": "<script>s.src = `/\n/evil.example/x.js`</script>",
+            "many slashes": '<script>s.src = "////evil.example/x.js"</script>',
+            "backslashes in code": '<script>s.src = "\\\\\\\\evil.example/x.js"</script>',
+            "address in a tag the parser reads differently":
+                '<a href="https://example.org/ok" "https://evil.example/x.js">x</a>',
+            "address in a tag beside the one it read":
+                '<a href="/local" title=x data-x=`https://evil.example/x.js`>x</a>',
             "spaced attribute in code": "<script>document.write('<script src= //evil.example/x.js>')</script>",
             "entities in an svg script": '<svg><script>import("&#104;ttps://evil.example/x.js")</script></svg>',
             "entities in an svg style": '<svg><style>@import "&#x68;ttps://evil.example/x.css";</style></svg>',
@@ -299,6 +313,12 @@ class WhatAPageMayContain(SiteCase):
         self.assertFlags(problems, "a self-closed style element")
         tricky = "<script><!--<script>var a = 1;</script>"
         self.assertFlags(self.check({"index.html": page(tricky)}), "contains both '<!--' and '<script'")
+
+    def test_hyperlinks_with_escaped_ampersands_and_line_breaks_nearby_pass(self):
+        extra = ('<a href="https://example.org/a?x=1&amp;y=2">x</a>\n'
+                 '<a\n href="https://example.org/b">y</a>\n'
+                 "<a href='https://example.org/c'\n>z</a>next")
+        self.assertEqual(self.check({"index.html": page(extra)}), [])
 
     def test_hyperlink_written_with_entities_is_not_taken_on_trust(self):
         problems = self.check({"index.html": page('<a href="&#104;ttps://example.org/a">x</a>')})
