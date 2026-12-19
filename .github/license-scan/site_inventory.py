@@ -14,6 +14,9 @@ resource loaded from another host, and fails when
   ``third-party.toml`` for fonts and for third-party files kept in the repo),
 - an npm CDN address does not name an exact version, or names a version other
   than the one pinned in ``package.json`` and ``package-lock.json``,
+- an npm CDN file is loaded without an ``integrity`` attribute, or with one
+  that does not match the file in the pinned package (so a browser runs only
+  the files of the packages whose licenses were scanned),
 - the inventory lists something no page loads,
 - a tracked code file carries a license or copyright banner and is not listed
   as third-party material.
@@ -31,6 +34,8 @@ Standard library only. Python 3.11 or later.
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
 import platform
 import re
@@ -111,6 +116,11 @@ class Reference(NamedTuple):
     url: str
     path: str
     line: int
+    # Set for a script or link element: its integrity attribute ("" when the
+    # element has none) and whether it has a crossorigin attribute. None for
+    # an address found anywhere else, where a browser checks nothing.
+    integrity: str | None = None
+    crossorigin: bool = False
 
     @property
     def where(self) -> str:
@@ -174,16 +184,19 @@ class _PageParser(HTMLParser):
         self._buffer: list[str] = []
         self._start_line = 1
 
-    def _add(self, url: str | None) -> None:
+    def _add(self, url: str | None, values: dict[str, str] | None = None) -> None:
         if url and is_external(url):
-            self.references.append(Reference(url.strip(), self.path, self.getpos()[0]))
+            integrity = None if values is None else values.get("integrity", "").strip()
+            self.references.append(Reference(
+                url.strip(), self.path, self.getpos()[0], integrity,
+                values is not None and "crossorigin" in values))
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = {name.lower(): (value or "") for name, value in attrs}
         if tag == "link":
             rels = set(values.get("rel", "").lower().split())
             if not rels or not rels <= _NAVIGATION_RELS:
-                self._add(values.get("href"))
+                self._add(values.get("href"), values)
                 for url in _srcset_urls(values.get("imagesrcset", "")):
                     self._add(url)
         for name in _LOADING_ATTRS.get(tag, ()):
@@ -191,7 +204,7 @@ class _PageParser(HTMLParser):
             if not value:
                 continue
             for url in (_srcset_urls(value) if name == "srcset" else [value]):
-                self._add(url)
+                self._add(url, values if tag == "script" else None)
         if "style" in values:
             line = self.getpos()[0]
             self.references += style_references(values["style"], self.path, line)
@@ -285,20 +298,21 @@ class Resolved(NamedTuple):
     name: str
     version: str | None
     problem: str | None
+    file: str = ""  # for npm: the file inside the package, "" when none is named
 
 
-def _split_npm_spec(path: str) -> tuple[str, str | None]:
-    """``/react@18.3.1/umd/x.js`` -> ("react", "18.3.1"); scoped names kept."""
+def _split_npm_spec(path: str) -> tuple[str, str | None, str]:
+    """``/react@18.3.1/umd/x.js`` -> ("react", "18.3.1", "umd/x.js"); scoped names kept."""
     parts = [p for p in path.split("/") if p]
     if not parts:
-        return "", None
-    spec = parts[0]
+        return "", None, ""
+    spec, rest = parts[0], parts[1:]
     if spec.startswith("@") and len(parts) > 1:
-        spec = f"{parts[0]}/{parts[1]}"
+        spec, rest = f"{parts[0]}/{parts[1]}", parts[2:]
     name, at, version = spec.rpartition("@")
     if not at or not name:
-        return spec, None
-    return name, version
+        return spec, None, "/".join(rest)
+    return name, version, "/".join(rest)
 
 
 def resolve_reference(url: str) -> list[Resolved]:
@@ -313,13 +327,19 @@ def resolve_reference(url: str) -> list[Resolved]:
     elif host == "cdn.jsdelivr.net" and path.startswith("/npm/"):
         npm_path = path[len("/npm"):]
     if npm_path is not None:
-        name, version = _split_npm_spec(npm_path)
+        name, version, file = _split_npm_spec(npm_path)
         if not name:
             return [Resolved("unknown", url, None, "no package name in the address")]
         if version is None or not _EXACT_VERSION_RE.match(version):
             return [Resolved("npm", name, version,
                              "the address does not name an exact version")]
-        return [Resolved("npm", name, version, None)]
+        if parts.query:
+            # A query can make the CDN serve something other than the file.
+            return [Resolved("npm", name, version, "the address carries a query string")]
+        if not file or any(part in (".", "..") for part in file.split("/")):
+            return [Resolved("npm", name, version,
+                             "the address does not name a file inside the package")]
+        return [Resolved("npm", name, version, None, file)]
 
     if host == "fonts.googleapis.com" and path in ("/css", "/css2"):
         families = []
@@ -387,9 +407,53 @@ class Inventory:
         return problems
 
 
-def check(root: Path, inventory: Inventory,
-          paths: Iterable[str] | None = None) -> tuple[list[str], list[str]]:
-    """Compare the site with the inventory. Returns (problems, summary lines)."""
+_HASHES = {"sha256": hashlib.sha256, "sha384": hashlib.sha384, "sha512": hashlib.sha512}
+
+
+def integrity_problem(reference: Reference, resolved: Resolved,
+                      installed: Path | None) -> str | None:
+    """Why a browser would not be held to the scanned package's file, or None.
+
+    A script or link element with an ``integrity`` attribute makes the
+    browser refuse any file whose hash differs. Checking that attribute
+    against the file in the installed package ties what a visitor's browser
+    runs to the package whose license was scanned.
+    """
+    label = f"{resolved.name}@{resolved.version}"
+    if reference.integrity is None:
+        return (f"{label} is loaded from code or from an element that cannot carry an "
+                "integrity attribute: load it with a script or link element")
+    tokens = reference.integrity.split()
+    if not tokens:
+        return f"{label} is loaded without an integrity attribute"
+    if not reference.crossorigin:
+        return (f"{label} has an integrity attribute and no crossorigin attribute: "
+                "a browser refuses a file from another host that way")
+    if installed is None:
+        return None
+    target = installed / "node_modules" / resolved.name / resolved.file
+    if not target.is_file():
+        return f"{label} does not contain the file {resolved.file}"
+    content = target.read_bytes()
+    for token in tokens:
+        algorithm, _, expected = token.partition("-")
+        if algorithm not in _HASHES:
+            return f"{label}: unsupported integrity value {token!r}"
+        actual = base64.b64encode(_HASHES[algorithm](content).digest()).decode("ascii")
+        if expected.split("?")[0] != actual:
+            return (f"{label}: the integrity attribute does not match {resolved.file} "
+                    f"in the package (expected {algorithm}-{actual})")
+    return None
+
+
+def check(root: Path, inventory: Inventory, paths: Iterable[str] | None = None,
+          installed: Path | None = None) -> tuple[list[str], list[str]]:
+    """Compare the site with the inventory. Returns (problems, summary lines).
+
+    ``installed`` is the directory the lock was installed into. With it, the
+    integrity attributes are checked against the installed files; without
+    it, only their presence is.
+    """
     problems = inventory.validate()
     references, banners = scan_site(root, paths)
 
@@ -414,7 +478,13 @@ def check(root: Path, inventory: Inventory,
                         f"{reference.where}: {label} is loaded, package.json pins {pinned}")
                 else:
                     used_packages.add(resolved.name)
-                    summary.append(f"{reference.where}: npm package {label}")
+                    failure = integrity_problem(reference, resolved, installed)
+                    if failure:
+                        problems.append(f"{reference.where}: {failure}")
+                    else:
+                        verified = "integrity verified" if installed else "integrity present"
+                        summary.append(
+                            f"{reference.where}: npm package {label}, {resolved.file} ({verified})")
             elif resolved.kind == "font":
                 if resolved.name.lower() not in font_names:
                     problems.append(
@@ -494,7 +564,14 @@ def collection(inventory: Inventory, scope: str, title: str) -> dict[str, Any]:
 
 def cmd_check(args: argparse.Namespace) -> int:
     inventory = Inventory.load(Path(args.inventory))
-    problems, summary = check(Path(args.root), inventory)
+    installed = Path(args.installed) if args.installed else None
+    if installed is not None and not (installed / "node_modules").is_dir():
+        print(f"::error::{installed} has no node_modules directory", file=sys.stderr)
+        return 1
+    problems, summary = check(Path(args.root), inventory, installed=installed)
+    if installed is None:
+        print("note: no --installed directory given; integrity values were not compared "
+              "with the package files")
     print(f"{len(summary)} external resources matched the inventory:")
     for line in summary:
         print(f"  {line}")
@@ -524,6 +601,9 @@ def build_parser() -> argparse.ArgumentParser:
     check_cmd.add_argument("--root", default=".", help="repository root")
     check_cmd.add_argument("--inventory", default=here,
                            help="directory with package.json, package-lock.json and third-party.toml")
+    check_cmd.add_argument("--installed",
+                           help="directory the lock was installed into (contains node_modules); "
+                                "integrity attributes are checked against its files")
     check_cmd.set_defaults(func=cmd_check)
 
     collect = sub.add_parser("collect", help="write the fonts and vendored files for the license scanner")

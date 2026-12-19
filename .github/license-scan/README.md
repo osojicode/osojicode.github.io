@@ -5,7 +5,10 @@ load from other hosts. This directory is the written record of that material,
 and the `License Scan` workflow (`.github/workflows/license-scan.yml`) checks
 on every pull request and every push that
 
-- the record matches what the pages actually load, and
+- the record matches what the pages actually load,
+- each npm file a page loads carries an `integrity` value that matches the
+  file in the pinned package, so a browser runs only the scanned packages'
+  files, and
 - every item's license is on the allow list in `.github/license-policy.toml`.
 
 | File | What it holds |
@@ -21,19 +24,24 @@ whose names start with a dot.
 
 ## Changing what the site loads
 
-**A script or stylesheet from npm.** Load it from `unpkg.com` or
-`cdn.jsdelivr.net/npm` at an exact version, for example
-`https://unpkg.com/d3@7.9.2/dist/d3.min.js`. Put the same name and version in
-`package.json`, then refresh the lock:
+**A script or stylesheet from npm.** Load it with a `script` or `link`
+element from `unpkg.com` or `cdn.jsdelivr.net/npm`, at an exact version and
+naming the file, for example `https://unpkg.com/d3@7.9.2/dist/d3.min.js`. Put
+the same name and version in `package.json`, then refresh the lock and
+compute the file's integrity value from the installed package:
 
 ```bash
 cd .github/license-scan
 npm install --package-lock-only --ignore-scripts
+npm ci --ignore-scripts
+openssl dgst -sha384 -binary node_modules/d3/dist/d3.min.js | openssl base64 -A
 ```
 
-Commit the page, `package.json` and `package-lock.json` together. To upgrade,
-change the version in the page and in `package.json` and refresh the lock the
-same way. To stop loading a package, remove it from both.
+Give the element `integrity="sha384-<that value>"` and
+`crossorigin="anonymous"`. Commit the page, `package.json` and
+`package-lock.json` together (`node_modules` is ignored). To upgrade, change
+the version in the page and in `package.json`, then refresh the lock and the
+integrity value the same way. To stop loading a package, remove it from both.
 
 **A font from Google Fonts.** Add a `[[fonts]]` entry to `third-party.toml`
 with the license read from the family's directory in
@@ -53,6 +61,11 @@ under `[[vendored]]`.
 python -m unittest discover -s .github/license-scan
 python .github/license-scan/site_inventory.py check
 ```
+
+That checks that each npm file has an integrity value. To also compare the
+values with the package files, as the workflow does, install the lock first
+(`npm ci --ignore-scripts` in this directory) and add
+`--installed .github/license-scan`.
 
 ## What the check cannot see
 

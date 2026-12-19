@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import sys
 import tempfile
@@ -27,12 +29,23 @@ def inventory(dependencies=None, locked=None, fonts=None, vendored=None) -> si.I
     )
 
 
-PAGE = """<!doctype html>
+REACT_FILE = b"/* the file the package ships */ var React = {};"
+
+
+def sri(content: bytes, algorithm: str = "sha384") -> str:
+    digest = getattr(hashlib, algorithm)(content).digest()
+    return f"{algorithm}-{base64.b64encode(digest).decode('ascii')}"
+
+
+REACT_TAG = (f'<script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" '
+             f'integrity="{sri(REACT_FILE)}" crossorigin="anonymous"></script>')
+
+PAGE = f"""<!doctype html>
 <html><head>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400&display=swap" rel="stylesheet">
 </head><body>
 <a href="https://example.org/elsewhere">a link, not a load</a>
-<script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+{REACT_TAG}
 <script src="/local.js"></script>
 </body></html>
 """
@@ -50,10 +63,19 @@ class SiteCase(unittest.TestCase):
         target.write_text(text, encoding="utf-8")
         return path
 
-    def check(self, files: dict[str, str], inv: si.Inventory | None = None) -> list[str]:
+    def check(self, files: dict[str, str], inv: si.Inventory | None = None,
+              installed: Path | None = None) -> list[str]:
         paths = [self.write(path, text) for path, text in files.items()]
-        problems, _ = si.check(self.root, inv or inventory(), paths)
+        problems, _ = si.check(self.root, inv or inventory(), paths, installed=installed)
         return problems
+
+    def install(self, files: dict[str, bytes]) -> Path:
+        """A directory that looks like the lock installed into it."""
+        for path, content in files.items():
+            target = self.root / "installed" / "node_modules" / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        return self.root / "installed"
 
 
 class FindingReferences(unittest.TestCase):
@@ -128,15 +150,30 @@ class FindingReferences(unittest.TestCase):
 class ResolvingReferences(unittest.TestCase):
     def test_npm_cdn_addresses(self):
         cases = {
-            "https://unpkg.com/react@18.3.1/umd/react.production.min.js": ("react", "18.3.1"),
-            "https://unpkg.com/@scope/pkg@1.2.3/dist/x.js": ("@scope/pkg", "1.2.3"),
-            "https://cdn.jsdelivr.net/npm/d3@7.9.2/dist/d3.min.js": ("d3", "7.9.2"),
-            "//unpkg.com/d3@7.9.2-rc.1": ("d3", "7.9.2-rc.1"),
+            "https://unpkg.com/react@18.3.1/umd/react.production.min.js":
+                ("react", "18.3.1", "umd/react.production.min.js"),
+            "https://unpkg.com/@scope/pkg@1.2.3/dist/x.js": ("@scope/pkg", "1.2.3", "dist/x.js"),
+            "https://cdn.jsdelivr.net/npm/d3@7.9.2/dist/d3.min.js": ("d3", "7.9.2", "dist/d3.min.js"),
+            "//unpkg.com/d3@7.9.2-rc.1/d3.js": ("d3", "7.9.2-rc.1", "d3.js"),
         }
-        for url, (name, version) in cases.items():
+        for url, (name, version, file) in cases.items():
             (resolved,) = si.resolve_reference(url)
-            self.assertEqual((resolved.kind, resolved.name, resolved.version, resolved.problem),
-                             ("npm", name, version, None), url)
+            self.assertEqual(
+                (resolved.kind, resolved.name, resolved.version, resolved.problem, resolved.file),
+                ("npm", name, version, None, file), url)
+
+    def test_npm_address_must_name_one_file_of_the_package(self):
+        cases = {
+            "https://unpkg.com/react@18.3.1": "does not name a file",
+            "https://unpkg.com/react@18.3.1/": "does not name a file",
+            "https://unpkg.com/react@18.3.1/umd/../../other@1.0.0/x.js": "does not name a file",
+            "https://unpkg.com/react@18.3.1/umd/%2e%2e/x.js": "does not name a file",
+            "https://unpkg.com/react@18.3.1/umd/react.js?module": "query string",
+        }
+        for url, expected in cases.items():
+            (resolved,) = si.resolve_reference(url)
+            self.assertEqual(resolved.kind, "npm", url)
+            self.assertIn(expected, resolved.problem or "", url)
 
     def test_npm_address_without_an_exact_version_is_a_problem(self):
         for url in ("https://unpkg.com/react/umd/react.production.min.js",
@@ -179,6 +216,49 @@ class Checking(SiteCase):
         page = PAGE.replace("</body>", '<script src="https://unpkg.com/d3@7.9.2/dist/d3.min.js"></script></body>')
         (problem,) = self.check({"index.html": page})
         self.assertIn("d3@7.9.2 is loaded but is not in package.json", problem)
+
+    def test_npm_file_without_integrity_or_crossorigin_fails(self):
+        bare = '<script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>'
+        (problem,) = self.check({"index.html": PAGE.replace(REACT_TAG, bare)})
+        self.assertIn("react@18.3.1 is loaded without an integrity attribute", problem)
+
+        no_cors = REACT_TAG.replace(' crossorigin="anonymous"', "")
+        (problem,) = self.check({"index.html": PAGE.replace(REACT_TAG, no_cors)})
+        self.assertIn("no crossorigin attribute", problem)
+
+    def test_npm_file_loaded_from_code_fails(self):
+        page = PAGE.replace(REACT_TAG, "<script>const s = document.createElement('script');"
+                            " s.src = 'https://unpkg.com/react@18.3.1/umd/react.production.min.js';</script>")
+        (problem,) = self.check({"index.html": page})
+        self.assertIn("react@18.3.1 is loaded from code", problem)
+
+    def test_integrity_is_checked_against_the_installed_package_file(self):
+        good = self.install({"react/umd/react.production.min.js": REACT_FILE})
+        self.assertEqual(self.check({"index.html": PAGE}, installed=good), [])
+
+        both = REACT_TAG.replace('integrity="', f'integrity="{sri(REACT_FILE, "sha512")} ')
+        self.assertEqual(self.check({"index.html": PAGE.replace(REACT_TAG, both)}, installed=good), [])
+
+    def test_integrity_that_does_not_match_the_installed_file_fails(self):
+        other = self.install({"react/umd/react.production.min.js": b"a different file"})
+        (problem,) = self.check({"index.html": PAGE}, installed=other)
+        self.assertIn("the integrity attribute does not match umd/react.production.min.js", problem)
+        self.assertIn(sri(b"a different file"), problem)
+
+        # Every listed hash has to match, not just one.
+        good = self.install({"react/umd/react.production.min.js": REACT_FILE})
+        mixed = REACT_TAG.replace('integrity="', f'integrity="{sri(b"other", "sha512")} ')
+        (problem,) = self.check({"index.html": PAGE.replace(REACT_TAG, mixed)}, installed=good)
+        self.assertIn("does not match", problem)
+
+        weak = REACT_TAG.replace(sri(REACT_FILE), "md5-AAAA")
+        (problem,) = self.check({"index.html": PAGE.replace(REACT_TAG, weak)}, installed=good)
+        self.assertIn("unsupported integrity value 'md5-AAAA'", problem)
+
+    def test_file_the_installed_package_does_not_contain_fails(self):
+        empty = self.install({"react/package.json": b"{}"})
+        (problem,) = self.check({"index.html": PAGE}, installed=empty)
+        self.assertIn("react@18.3.1 does not contain the file umd/react.production.min.js", problem)
 
     def test_version_that_differs_from_the_manifest_fails(self):
         problems = self.check({"index.html": PAGE.replace("react@18.3.1", "react@18.3.2")})
