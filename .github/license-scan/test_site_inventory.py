@@ -261,6 +261,25 @@ class WhatAPageMayContain(SiteCase):
             "self-closed script": '<script type="module"/>import "https://evil.example/x.js";</script>',
             "self-closed style": '<style/>@import "https://evil.example/x.css";</style>',
             "prose": "<p>Read https://example.org/docs for more.</p>",
+            "js unicode escape": '<script>s.src = "\\u0068ttps://evil.example/x.js";</script>',
+            "js braces escape": '<script>s.src = "\\u{68}ttps://evil.example/x.js";</script>',
+            "js hex escape": '<script>s.src = "\\x68ttps://evil.example/x.js";</script>',
+            "js escaped slashes": '<script>s.src = "https:\\u002f\\u002fevil.example/x.js";</script>',
+            "js line continuation": '<script>s.src = "htt\\\nps://evil.example/x.js";</script>',
+            "css escape": "<style>@import '\\68ttps://evil.example/x.css';</style>",
+            "css escape with space": "<style>@import '\\68 ttps://evil.example/x.css';</style>",
+            "css spaced url": "<style>a{background:url( //evil.example/x.png )}</style>",
+            "spaced attribute in code": "<script>document.write('<script src= //evil.example/x.js>')</script>",
+            "entities in an svg script": '<svg><script>import("&#104;ttps://evil.example/x.js")</script></svg>',
+            "entities in an svg style": '<svg><style>@import "&#x68;ttps://evil.example/x.css";</style></svg>',
+            "entity-encoded link paying for a hidden load":
+                '<a href="&#104;ttps://evil.example/x.js">x</a>'
+                '<!--><script src="https://evil.example/x.js"></script><!-- -->',
+            "link paying for a hidden load":
+                '<a href="https://evil.example/x.js">x</a>'
+                '<!--><script src="https://evil.example/x.js"></script><!-- -->',
+            "namespace paying for a load in code":
+                '<div xmlns:x="https://evil.example/x.js"></div><script>s.src="https://evil.example/x.js"</script>',
         }
         for name, extra in cases.items():
             with self.subTest(name):
@@ -272,6 +291,18 @@ class WhatAPageMayContain(SiteCase):
                  '<script>s.src = "https://cdn.example/x.js";</script>')
         (problem,) = self.check({"index.html": page(extra)})
         self.assertIn("address of another host is not in the inventory: https://cdn.example/x.js", problem)
+
+    def test_constructs_the_parser_cannot_follow_fail_outright(self):
+        problems = self.check({"index.html": page('<script type="module"/>var a = 1;</script>')})
+        self.assertFlags(problems, "a self-closed script element")
+        problems = self.check({"index.html": page("<style/>a{}</style>")})
+        self.assertFlags(problems, "a self-closed style element")
+        tricky = "<script><!--<script>var a = 1;</script>"
+        self.assertFlags(self.check({"index.html": page(tricky)}), "contains both '<!--' and '<script'")
+
+    def test_hyperlink_written_with_entities_is_not_taken_on_trust(self):
+        problems = self.check({"index.html": page('<a href="&#104;ttps://example.org/a">x</a>')})
+        self.assertFlags(problems, "address of another host is not in the inventory: https://example.org/a")
 
     def test_base_element_fails(self):
         problems = self.check({"index.html": page(replace=("<html><head>", '<html><head><base href="/lib/">'))})
@@ -292,6 +323,10 @@ class WhatAPageMayContain(SiteCase):
             self.assertFlags(self.check({"index.html": PAGE, path: bad}), f"{path}:1: address of another host")
         self.assertFlags(self.check({"index.html": PAGE, "a.css": '@import"https://x.example/a.css";'}),
                          "a.css:1: address of another host")
+        self.assertFlags(self.check({"index.html": PAGE, "a.css": "@import '\\68ttps://x.example/a.css';"}),
+                         "a.css:1: address of another host is not in the inventory: https://x.example/a.css")
+        self.assertFlags(self.check({"index.html": PAGE, "a.js": 's.src = "\\u0068ttps://x.example/a.js";'}),
+                         "a.js:1: address of another host is not in the inventory: https://x.example/a.js")
         tag = '<script src="https://evil.example/x.js"></script>'
         for path in ("a.htm", "a.xhtml", "a.svg", "a.xml", "notes.md", "notes.markdown"):
             self.assertFlags(self.check({"index.html": PAGE, path: tag}), f"{path}:1: address of another host")
@@ -299,8 +334,12 @@ class WhatAPageMayContain(SiteCase):
     def test_markdown_links_are_hyperlinks_and_markdown_images_are_not(self):
         text = "See [the docs](https://example.org/docs) and <a href='https://example.org/x'>x</a>.\n"
         self.assertEqual(self.check({"index.html": PAGE, "notes.md": text}), [])
-        problems = self.check({"index.html": PAGE, "notes.md": "![logo](https://example.org/logo.png)\n"})
-        self.assertFlags(problems, "notes.md:1: address of another host")
+        for text in ("![logo](https://example.org/logo.png)\n",
+                     "[![logo](https://example.org/logo.png)](https://example.org/logo.png)\n",
+                     "[x]: https://example.org/ref\n",
+                     "<img src='https://example.org/logo.png'>\n"):
+            problems = self.check({"index.html": PAGE, "notes.md": text})
+            self.assertFlags(problems, "notes.md:1: address of another host")
 
     def test_data_files_are_not_read_and_unknown_kinds_fail(self):
         data = {"index.html": PAGE, "data.json": '{"u": "https://cdn.example.org/x.js"}',
@@ -440,7 +479,11 @@ class TheInventory(SiteCase):
 
     def test_element_load_cannot_be_acknowledged(self):
         inv = inventory(acknowledged=[{"address": "https://cdn.example/x.js", "reason": "trust me"}])
-        tags = ['<script src="https://cdn.example/x.js"></script>',
+        tags = ['<img src="https://cdn.example/x.js">',
+                '<iframe src="https://cdn.example/x.js"></iframe>',
+                '<link rel="icon" href="https://cdn.example/x.js">',
+                '<svg><script href="https://cdn.example/x.js"></script></svg>',
+                '<script src="https://cdn.example/x.js"></script>',
                 '<script src="https://cdn.example/x.js" integrity="sha384-AAAA" crossorigin></script>',
                 '<link rel="stylesheet" href="https://cdn.example/x.js" integrity="sha384-AAAA" crossorigin>']
         for tag in tags:

@@ -65,8 +65,6 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
         with:
           python-version: "3.12"
-      - name: Test the inventory check
-        run: python -B -m unittest discover -s .github/license-scan
       # `npm ci` installs exactly what package-lock.json pins, verifies each
       # download against the hash in the lock, and fails if package.json and
       # the lock disagree. --ignore-scripts: nothing from the packages is
@@ -85,6 +83,12 @@ jobs:
         run: |
           python -B .github/license-scan/site_inventory.py check \
             --installed .scan/npm --require-installed
+      # The check's own tests. They run after it so that a problem with the
+      # site is reported by the step above, in plain words, and they run even
+      # when it fails.
+      - name: Test the inventory check
+        if: ${{ !cancelled() }}
+        run: python -B -m unittest discover -s .github/license-scan
       - name: Collect license metadata from the pinned npm packages
         run: |
           set -euo pipefail
