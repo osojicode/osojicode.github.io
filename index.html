@@ -213,6 +213,15 @@
     font-weight: 300;
     letter-spacing: 0.04em;
     color: var(--text-1);
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+  }
+
+  .nav-symbol {
+    width: 1.25em;
+    height: 1.25em;
+    flex: none;
   }
 
   .nav-actions {
@@ -1446,7 +1455,18 @@
 
 <!-- NAV -->
 <nav id="nav">
-  <div class="nav-mark">osojicode</div>
+  <div class="nav-mark">
+    <svg class="nav-symbol" viewBox="0 0 512 512" role="img" aria-label="osojicode symbol" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <mask id="nav-symbol-mask">
+          <rect width="512" height="512" fill="white" />
+          <circle cx="256" cy="256" r="144" fill="none" stroke="black" stroke-width="60" stroke-dasharray="678.584 226.194" />
+        </mask>
+      </defs>
+      <rect width="512" height="512" fill="#c4402f" mask="url(#nav-symbol-mask)" />
+    </svg>
+    <span>osojicode</span>
+  </div>
   <div class="nav-actions">
     <div class="nav-links">
       <a href="#how">How it works</a>
